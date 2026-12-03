@@ -9,6 +9,7 @@ package-lock.json
 client/package-lock.json
 server/package-lock.json
 *.log
+coverage/
 .antigravity/
 .antigravityignore
 
