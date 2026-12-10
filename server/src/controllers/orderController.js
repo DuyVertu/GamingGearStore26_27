@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import User from '../models/User.js';
+import { invalidateProductCache } from '../utils/productCache.js';
 
 const VALID_STATUSES = ['Pending', 'Processing', 'Completed', 'Cancelled'];
 const PAYMENT_METHOD_MAP = {
@@ -176,6 +177,7 @@ export const createOrder = async (req, res, next) => {
 
     // Đơn hàng đã tạo thành công -> không rollback kho nữa
     deductedItems = [];
+    invalidateProductCache();
 
     await User.updateOne({ _id: req.user._id }, { $set: { cart: [] } });
 
@@ -308,6 +310,7 @@ export const updateOrderStatus = async (req, res, next) => {
           })),
           { ordered: false }
         );
+        invalidateProductCache();
       }
 
       return res.status(200).json({

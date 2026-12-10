@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   Search,
   SlidersHorizontal,
@@ -6,9 +6,11 @@ import {
   ArrowUpDown,
   PackageSearch,
   X,
+  Loader2,
+  AlertCircle,
 } from 'lucide-react';
 import ProductCard from '../components/ProductCard';
-import { mockProducts } from '../data/mockProducts';
+import api, { getApiErrorMessage } from '../utils/api';
 
 const PRICE_RANGES = [
   { id: 'all', label: 'Tất cả mức giá', min: 0, max: Infinity },
@@ -38,34 +40,124 @@ const INITIAL_FILTERS = {
 };
 
 const CatalogPage = ({
-  products = mockProducts,
   initialCategory = '',
   initialKeyword = '',
   onSelectProduct,
 }) => {
-  const sourceProducts = products?.length ? products : mockProducts;
-
   const [filters, setFilters] = useState({
     ...INITIAL_FILTERS,
     category: initialCategory,
     keyword: initialKeyword,
   });
-  const [sortBy, setSortBy] = useState('default');
+  const [debouncedKeyword, setDebouncedKeyword] = useState(initialKeyword.trim());
+  const [sortBy, setSortBy] = useState('newest');
 
-  useEffect(() => {
+  const [products, setProducts] = useState([]);
+  const [optionProducts, setOptionProducts] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [prevInitialCategory, setPrevInitialCategory] = useState(initialCategory);
+  if (prevInitialCategory !== initialCategory) {
+    setPrevInitialCategory(initialCategory);
     setFilters((prev) => ({ ...prev, category: initialCategory }));
-  }, [initialCategory]);
+  }
 
-  useEffect(() => {
+  const [prevInitialKeyword, setPrevInitialKeyword] = useState(initialKeyword);
+  if (prevInitialKeyword !== initialKeyword) {
+    setPrevInitialKeyword(initialKeyword);
     setFilters((prev) => ({ ...prev, keyword: initialKeyword }));
-  }, [initialKeyword]);
+  }
 
-  // Trích xuất danh sách tùy chọn động từ dữ liệu sản phẩm
+  // Debounce 250ms cho ô tìm kiếm từ khóa
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedKeyword(filters.keyword.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [filters.keyword]);
+
+  // Tải toàn bộ danh mục 1 lần để giữ đầy đủ tùy chọn sidebar khi đang lọc
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .get('/products', { signal: controller.signal })
+      .then(({ data }) => {
+        setOptionProducts(Array.isArray(data?.products) ? data.products : []);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  // Gửi đồng bộ tham số lọc lên GET /api/products (MongoDB Compound Index)
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const fetchFilteredProducts = async () => {
+      setLoading(true);
+      setError('');
+
+      const selectedPrice =
+        PRICE_RANGES.find((r) => r.id === filters.priceRange) || PRICE_RANGES[0];
+
+      const params = {};
+      if (debouncedKeyword) params.q = debouncedKeyword;
+      if (filters.category) params.category = filters.category;
+      if (filters.brand) params.brand = filters.brand;
+      if (selectedPrice.id !== 'all') {
+        params.minPrice = selectedPrice.min;
+        if (Number.isFinite(selectedPrice.max)) {
+          params.maxPrice = selectedPrice.max;
+        }
+      }
+      if (filters.switchType) params.switchType = filters.switchType;
+      if (filters.sensor) params.sensor = filters.sensor;
+      if (filters.dpi) params.dpi = filters.dpi;
+      if (filters.pollingRate) params.pollingRate = filters.pollingRate;
+      if (filters.connection) params.connection = filters.connection;
+      if (sortBy) params.sort = sortBy;
+
+      try {
+        const { data } = await api.get('/products', {
+          params,
+          signal: controller.signal,
+        });
+        const list = Array.isArray(data?.products) ? data.products : [];
+        setProducts(list);
+        setTotal(typeof data?.total === 'number' ? data.total : list.length);
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED') return;
+        setError(getApiErrorMessage(err, 'Không thể tải danh sách sản phẩm'));
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchFilteredProducts();
+    return () => controller.abort();
+  }, [
+    debouncedKeyword,
+    filters.category,
+    filters.brand,
+    filters.priceRange,
+    filters.switchType,
+    filters.sensor,
+    filters.dpi,
+    filters.pollingRate,
+    filters.connection,
+    sortBy,
+  ]);
+
+  // Trích xuất danh sách tùy chọn động từ dữ liệu sản phẩm MongoDB
   const filterOptions = useMemo(() => {
+    const source = optionProducts.length > 0 ? optionProducts : products;
     const getUnique = (extractor) =>
       Array.from(
         new Set(
-          sourceProducts
+          source
             .map(extractor)
             .filter((val) => val && val !== 'N/A')
         )
@@ -80,7 +172,7 @@ const CatalogPage = ({
       pollingRate: getUnique((p) => p.specs?.pollingRate),
       connection: getUnique((p) => p.specs?.connection),
     };
-  }, [sourceProducts]);
+  }, [optionProducts, products]);
 
   const updateFilter = (field, value) => {
     setFilters((prev) => ({
@@ -91,7 +183,8 @@ const CatalogPage = ({
 
   const resetFilters = () => {
     setFilters(INITIAL_FILTERS);
-    setSortBy('default');
+    setDebouncedKeyword('');
+    setSortBy('newest');
   };
 
   const activeFilterCount = useMemo(() => {
@@ -100,44 +193,6 @@ const CatalogPage = ({
       return Boolean(val && val.trim());
     }).length;
   }, [filters]);
-
-  // Lọc kết hợp tức thì & sắp xếp
-  const filteredProducts = useMemo(() => {
-    const keywordNorm = filters.keyword.trim().toLowerCase();
-    const selectedPrice =
-      PRICE_RANGES.find((r) => r.id === filters.priceRange) || PRICE_RANGES[0];
-
-    const matched = sourceProducts.filter((product) => {
-      const specs = product.specs || {};
-
-      if (keywordNorm) {
-        const searchable = `${product.name} ${product.brand} ${product.category}`.toLowerCase();
-        if (!searchable.includes(keywordNorm)) return false;
-      }
-
-      if (filters.category && product.category !== filters.category) return false;
-      if (filters.brand && product.brand !== filters.brand) return false;
-
-      const price = Number(product.price) || 0;
-      if (price < selectedPrice.min || price > selectedPrice.max) return false;
-
-      if (filters.switchType && specs.switchType !== filters.switchType) return false;
-      if (filters.sensor && specs.sensor !== filters.sensor) return false;
-      if (filters.dpi && specs.dpi !== filters.dpi) return false;
-      if (filters.pollingRate && specs.pollingRate !== filters.pollingRate) return false;
-      if (filters.connection && specs.connection !== filters.connection) return false;
-
-      return true;
-    });
-
-    if (sortBy === 'price-asc') {
-      return [...matched].sort((a, b) => a.price - b.price);
-    }
-    if (sortBy === 'price-desc') {
-      return [...matched].sort((a, b) => b.price - a.price);
-    }
-    return matched;
-  }, [sourceProducts, filters, sortBy]);
 
   return (
     <main className="min-h-screen bg-[#f8fafc] py-6">
@@ -162,7 +217,7 @@ const CatalogPage = ({
               <button
                 type="button"
                 onClick={resetFilters}
-                disabled={activeFilterCount === 0 && sortBy === 'default'}
+                disabled={activeFilterCount === 0 && sortBy === 'newest'}
                 className="inline-flex items-center gap-1 text-xs font-semibold text-rose-600 hover:text-rose-700 disabled:text-slate-300 disabled:cursor-not-allowed transition-all duration-200"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -323,8 +378,14 @@ const CatalogPage = ({
                   {filters.category || 'Tất cả Gaming Gear'}
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-600 text-xs font-bold">
-                  {filteredProducts.length} sản phẩm
+                  Tìm thấy {total} sản phẩm
                 </span>
+                {loading && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
+                    <span>Đang lọc...</span>
+                  </span>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -334,9 +395,9 @@ const CatalogPage = ({
                 </span>
                 <div className="flex items-center gap-1.5">
                   {[
-                    { id: 'default', label: 'Mặc định' },
-                    { id: 'price-asc', label: 'Giá tăng dần' },
-                    { id: 'price-desc', label: 'Giá giảm dần' },
+                    { id: 'newest', label: 'Mặc định' },
+                    { id: 'price_asc', label: 'Giá tăng dần' },
+                    { id: 'price_desc', label: 'Giá giảm dần' },
                   ].map((option) => (
                     <button
                       key={option.id}
@@ -355,10 +416,36 @@ const CatalogPage = ({
               </div>
             </div>
 
+            {error && (
+              <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 text-xs font-semibold text-rose-600 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
+
             {/* Lưới hiển thị ProductCard hoặc Trạng thái trống */}
-            {filteredProducts.length > 0 ? (
+            {loading && products.length === 0 ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                {filteredProducts.map((product) => (
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3 animate-pulse"
+                  >
+                    <div className="aspect-square w-full bg-slate-100 rounded-lg" />
+                    <div className="h-3 w-1/3 bg-slate-100 rounded" />
+                    <div className="h-4 w-5/6 bg-slate-100 rounded" />
+                    <div className="h-5 w-1/2 bg-slate-100 rounded" />
+                    <div className="h-8 w-full bg-slate-100 rounded-lg" />
+                  </div>
+                ))}
+              </div>
+            ) : products.length > 0 ? (
+              <div
+                className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 transition-opacity duration-200 ${
+                  loading ? 'opacity-60' : 'opacity-100'
+                }`}
+              >
+                {products.map((product) => (
                   <ProductCard
                     key={product._id}
                     product={product}

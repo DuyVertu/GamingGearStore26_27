@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react';
-import { Mouse, Keyboard, Headphones, Layers, Zap, ChevronRight, Flame, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Mouse, Keyboard, Headphones, Layers, Zap, ChevronRight, Flame, Sparkles, Loader2, AlertCircle } from 'lucide-react';
 import ProductCard from '../components/ProductCard';
-import { mockProducts } from '../data/mockProducts';
+import api, { getApiErrorMessage } from '../utils/api';
 
 const CATEGORIES = [
   { id: 'Chuột', label: 'Chuột Gaming', sub: 'Siêu nhẹ, 4K/8KHz', icon: Mouse },
@@ -15,21 +15,64 @@ const SUB_BANNERS = [
   { id: 'Tai nghe', tag: 'Ưu đãi đến 20%', tagBg: 'bg-rose-600', title: 'Tai Nghe Wireless Pro', sub: 'HyperX Cloud III, BlackShark V2', img: 'https://images.unsplash.com/photo-1599669454699-248893623440?auto=format&fit=crop&w=600&q=80' },
 ];
 
-const HomePage = ({ products = mockProducts, onSelectCategory, onSelectProduct }) => {
-  const list = products?.length ? products : mockProducts;
+const HomePage = ({ onSelectCategory, onSelectProduct }) => {
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    const fetchProducts = async () => {
+      setLoading(true);
+      setError('');
+      try {
+        const { data } = await api.get('/products', { signal: controller.signal });
+        setProducts(Array.isArray(data?.products) ? data.products : []);
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED') return;
+        setError(getApiErrorMessage(err, 'Không thể tải danh sách sản phẩm'));
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchProducts();
+    return () => controller.abort();
+  }, []);
+
   const goCategory = (cat) => onSelectCategory && onSelectCategory(cat);
 
   const flashSaleProducts = useMemo(() => {
     const getDiscount = (p) => (p.originalPrice > p.price ? (p.originalPrice - p.price) / p.originalPrice : 0);
-    return [...list].sort((a, b) => getDiscount(b) - getDiscount(a)).slice(0, 4);
-  }, [list]);
+    return [...products].sort((a, b) => getDiscount(b) - getDiscount(a)).slice(0, 4);
+  }, [products]);
 
   const sections = useMemo(
     () => [
-      { id: 'Chuột', title: 'Chuột Gaming Nổi Bật', badge: '4000Hz / 8000Hz Wireless', icon: Flame, items: list.filter((p) => p.category === 'Chuột').slice(0, 4) },
-      { id: 'Bàn phím', title: 'Bàn Phím Cơ Hall Effect / Custom', badge: 'Rapid Trigger & Hot-swap', icon: Sparkles, items: list.filter((p) => p.category === 'Bàn phím').slice(0, 4) },
+      { id: 'Chuột', title: 'Chuột Gaming Nổi Bật', badge: '4000Hz / 8000Hz Wireless', icon: Flame, items: products.filter((p) => p.category === 'Chuột').slice(0, 4) },
+      { id: 'Bàn phím', title: 'Bàn Phím Cơ Hall Effect / Custom', badge: 'Rapid Trigger & Hot-swap', icon: Sparkles, items: products.filter((p) => p.category === 'Bàn phím').slice(0, 4) },
     ],
-    [list]
+    [products]
+  );
+
+  const renderSkeletonGrid = () => (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {Array.from({ length: 4 }).map((_, idx) => (
+        <div
+          key={idx}
+          className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3 animate-pulse"
+        >
+          <div className="aspect-square w-full bg-slate-100 rounded-lg" />
+          <div className="h-3 w-1/3 bg-slate-100 rounded" />
+          <div className="h-4 w-5/6 bg-slate-100 rounded" />
+          <div className="h-5 w-1/2 bg-slate-100 rounded" />
+          <div className="h-8 w-full bg-slate-100 rounded-lg" />
+        </div>
+      ))}
+    </div>
   );
 
   return (
@@ -105,10 +148,29 @@ const HomePage = ({ products = mockProducts, onSelectCategory, onSelectProduct }
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {flashSaleProducts.map((product) => (
-              <ProductCard key={product._id} product={product} onSelectProduct={onSelectProduct} />
-            ))}
+          <div className="p-4 sm:p-5">
+            {loading ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+                  <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+                  <span>Đang tải danh sách sản phẩm...</span>
+                </div>
+                {renderSkeletonGrid()}
+              </div>
+            ) : error ? (
+              <div className="p-4 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-600 flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            ) : flashSaleProducts.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {flashSaleProducts.map((product) => (
+                  <ProductCard key={product._id} product={product} onSelectProduct={onSelectProduct} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-center text-xs text-slate-500 py-6">Chưa có sản phẩm Flash Sale.</p>
+            )}
           </div>
         </section>
 
@@ -126,11 +188,19 @@ const HomePage = ({ products = mockProducts, onSelectCategory, onSelectProduct }
                 <ChevronRight className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {items.map((product) => (
-                <ProductCard key={product._id} product={product} onSelectProduct={onSelectProduct} />
-              ))}
-            </div>
+            {loading ? (
+              renderSkeletonGrid()
+            ) : items.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {items.map((product) => (
+                  <ProductCard key={product._id} product={product} onSelectProduct={onSelectProduct} />
+                ))}
+              </div>
+            ) : (
+              <p className="text-center text-xs text-slate-500 py-6">
+                {error || `Chưa có sản phẩm trong danh mục ${id}.`}
+              </p>
+            )}
           </section>
         ))}
       </div>

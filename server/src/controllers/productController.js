@@ -1,6 +1,12 @@
 import { performance } from 'node:perf_hooks';
 import mongoose from 'mongoose';
 import Product from '../models/Product.js';
+import {
+  isProductCacheEnabled,
+  loadCatalogSnapshot,
+  queryProductsInMemory,
+  invalidateProductCache,
+} from '../utils/productCache.js';
 
 const SPEC_KEYS = ['switchType', 'sensor', 'dpi', 'pollingRate', 'connection'];
 
@@ -120,17 +126,20 @@ export const getProducts = async (req, res, next) => {
     }
 
     const specParams = { switchType, sensor, dpi, pollingRate, connection };
+    const specFilters = {};
     for (const key of SPEC_KEYS) {
       const specFilter = normalizeExactFilter(specParams[key]);
       if (specFilter) {
         filter[`specs.${key}`] = specFilter;
+        specFilters[key] = specFilter;
       }
     }
 
     const keyword = typeof q === 'string' ? q.trim() : '';
+    let keywordRegex = null;
     if (keyword) {
-      const regex = new RegExp(escapeRegex(keyword), 'i');
-      filter.$or = [{ name: regex }, { brand: regex }, { category: regex }];
+      keywordRegex = new RegExp(escapeRegex(keyword), 'i');
+      filter.$or = [{ name: keywordRegex }, { brand: keywordRegex }, { category: keywordRegex }];
     }
 
     const sortOption = SORT_MAP[sort] || SORT_MAP.newest;
@@ -143,8 +152,25 @@ export const getProducts = async (req, res, next) => {
     const dbStart = performance.now();
     let products;
     let total;
+    let cacheHit = false;
 
-    if (usePagination) {
+    if (isProductCacheEnabled()) {
+      const loaded = await loadCatalogSnapshot(() =>
+        Product.find({}).sort({ createdAt: -1 }).lean()
+      );
+      cacheHit = loaded.cacheHit;
+      ({ products, total } = queryProductsInMemory(loaded.snapshot, {
+        categoryFilter,
+        brands,
+        priceRange,
+        specFilters,
+        keywordRegex,
+        sort,
+        usePagination,
+        safePage,
+        parsedLimit,
+      }));
+    } else if (usePagination) {
       const skip = (safePage - 1) * parsedLimit;
       [products, total] = await Promise.all([
         Product.find(filter).sort(sortOption).skip(skip).limit(parsedLimit).lean(),
@@ -163,6 +189,7 @@ export const getProducts = async (req, res, next) => {
       total,
       metrics: {
         dbTimeMs,
+        cacheHit,
       },
     });
   } catch (error) {
@@ -255,6 +282,7 @@ export const createProduct = async (req, res, next) => {
     };
 
     const product = await Product.create(payload);
+    invalidateProductCache();
 
     res.status(201).json({
       success: true,
@@ -364,6 +392,7 @@ export const updateProduct = async (req, res, next) => {
     }
 
     await product.save();
+    invalidateProductCache();
 
     res.status(200).json({
       success: true,
@@ -389,6 +418,8 @@ export const deleteProduct = async (req, res, next) => {
       res.status(404);
       throw new Error('Không tìm thấy sản phẩm');
     }
+
+    invalidateProductCache();
 
     res.status(200).json({
       success: true,

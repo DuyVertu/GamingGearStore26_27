@@ -65,6 +65,8 @@ const productSchema = new mongoose.Schema(
 productSchema.index({ category: 1, brand: 1, price: 1 });
 productSchema.index({ 'specs.switchType': 1, 'specs.connection': 1, price: 1 });
 productSchema.index({ 'specs.sensor': 1, 'specs.dpi': 1, 'specs.pollingRate': 1 });
+productSchema.index({ brand: 1, 'specs.sensor': 1, 'specs.pollingRate': 1, price: 1 });
+productSchema.index({ brand: 1, 'specs.switchType': 1, 'specs.pollingRate': 1, price: 1 });
 
 // Text Index hỗ trợ tìm kiếm nhanh theo tên và thương hiệu
 productSchema.index({ name: 'text', brand: 'text' });

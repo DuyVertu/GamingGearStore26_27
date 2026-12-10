@@ -17,8 +17,9 @@ import {
   Cpu,
   Award,
   ArrowLeft,
+  Loader2,
 } from 'lucide-react';
-import { mockProducts } from '../data/mockProducts';
+import api, { getApiErrorMessage } from '../utils/api';
 import { useStore } from '../store/useStore';
 import ProductCard from '../components/ProductCard';
 
@@ -35,7 +36,7 @@ const SPEC_ROWS = [
   { key: 'connection', label: 'Chuẩn kết nối' },
 ];
 
-const ProductDetailContent = ({ product, products }) => {
+const ProductDetailContent = ({ product, relatedProducts = [] }) => {
   const navigate = useNavigate();
   const { addToCart, toggleWishlist, wishlist } = useStore();
 
@@ -45,6 +46,7 @@ const ProductDetailContent = ({ product, products }) => {
   const [rotation, setRotation] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [cartBusy, setCartBusy] = useState(false);
   const dragStartX = useRef(0);
 
   useEffect(() => {
@@ -69,10 +71,6 @@ const ProductDetailContent = ({ product, products }) => {
   const discountPercent =
     originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
 
-  const relatedProducts = products
-    .filter((item) => item.category === category && item._id !== _id)
-    .slice(0, 4);
-
   const handleImageError = (e) => {
     e.currentTarget.src = PLACEHOLDER_IMG;
   };
@@ -80,19 +78,29 @@ const ProductDetailContent = ({ product, products }) => {
   const handleDecreaseQty = () => setQty((prev) => Math.max(1, prev - 1));
   const handleIncreaseQty = () => setQty((prev) => Math.min(stock, prev + 1));
 
-  const handleAddToCart = () => {
-    if (!inStock) return;
-    const res = addToCart(product, qty);
-    setFeedback({ type: res.success ? 'success' : 'error', text: res.message });
+  const handleAddToCart = async () => {
+    if (!inStock || cartBusy) return;
+    setCartBusy(true);
+    try {
+      const res = await addToCart(product, qty);
+      setFeedback({ type: res?.success ? 'success' : 'error', text: res?.message });
+    } finally {
+      setCartBusy(false);
+    }
   };
 
-  const handleBuyNow = () => {
-    if (!inStock) return;
-    const res = addToCart(product, qty);
-    if (res.success) {
-      navigate('/checkout');
-    } else {
-      setFeedback({ type: 'error', text: res.message });
+  const handleBuyNow = async () => {
+    if (!inStock || cartBusy) return;
+    setCartBusy(true);
+    try {
+      const res = await addToCart(product, qty);
+      if (res?.success) {
+        navigate('/checkout');
+      } else {
+        setFeedback({ type: 'error', text: res?.message });
+      }
+    } finally {
+      setCartBusy(false);
     }
   };
 
@@ -334,10 +342,10 @@ const ProductDetailContent = ({ product, products }) => {
                 <div className="flex flex-col sm:flex-row gap-3">
                   <button
                     type="button"
-                    disabled={!inStock}
+                    disabled={!inStock || cartBusy}
                     onClick={handleBuyNow}
                     className={`flex-1 py-3 px-5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all duration-200 ${
-                      inStock
+                      inStock && !cartBusy
                         ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm hover:shadow-md cursor-pointer'
                         : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                     }`}
@@ -348,10 +356,10 @@ const ProductDetailContent = ({ product, products }) => {
 
                   <button
                     type="button"
-                    disabled={!inStock}
+                    disabled={!inStock || cartBusy}
                     onClick={handleAddToCart}
                     className={`flex-1 py-3 px-5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 border transition-all duration-200 ${
-                      inStock
+                      inStock && !cartBusy
                         ? 'bg-white border-rose-600 text-rose-600 hover:bg-rose-50 cursor-pointer'
                         : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
                     }`}
@@ -404,10 +412,16 @@ const ProductDetailContent = ({ product, products }) => {
                 Đặc điểm nổi bật
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed mb-4">
-                <strong className="text-slate-900">{name}</strong> đến từ thương hiệu{' '}
-                <strong className="text-slate-900">{brand}</strong> được tối ưu chuyên biệt cho
-                game thủ eSports cần độ chính xác cao, tốc độ phản hồi tức thì và độ bền vượt trội
-                trong mọi trận đấu cường độ cao.
+                {product.description ? (
+                  product.description
+                ) : (
+                  <>
+                    <strong className="text-slate-900">{name}</strong> đến từ thương hiệu{' '}
+                    <strong className="text-slate-900">{brand}</strong> được tối ưu chuyên biệt cho
+                    game thủ eSports cần độ chính xác cao, tốc độ phản hồi tức thì và độ bền vượt trội
+                    trong mọi trận đấu cường độ cao.
+                  </>
+                )}
               </p>
               <ul className="space-y-2 text-sm text-slate-600">
                 <li className="flex items-start gap-2">
@@ -511,20 +525,96 @@ const ProductDetailContent = ({ product, products }) => {
   );
 };
 
-const ProductDetailPage = ({ products = mockProducts }) => {
+const ProductDetailPage = () => {
   const { id } = useParams();
-  const product = products.find((item) => item._id === id);
+  const [product, setProduct] = useState(null);
+  const [relatedProducts, setRelatedProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  if (!product) {
+  useEffect(() => {
+    if (!id) return undefined;
+
+    const controller = new AbortController();
+
+    const fetchProductDetail = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const { data } = await api.get(`/products/${id}`, { signal: controller.signal });
+        setProduct(data?.product || null);
+        setRelatedProducts(Array.isArray(data?.relatedProducts) ? data.relatedProducts : []);
+      } catch (err) {
+        if (err?.code === 'ERR_CANCELED') return;
+        const status = err?.response?.status;
+        setProduct(null);
+        setRelatedProducts([]);
+        setError({
+          status,
+          message: getApiErrorMessage(
+            err,
+            'Sản phẩm bạn đang tìm không tồn tại hoặc đã ngừng kinh doanh.'
+          ),
+        });
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    };
+
+    fetchProductDetail();
+    return () => controller.abort();
+  }, [id]);
+
+  if (id && loading) {
+    return (
+      <div className="bg-[#f8fafc] min-h-screen py-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin text-rose-600" />
+            <span>Đang tải chi tiết sản phẩm...</span>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5 lg:p-7 animate-pulse">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              <div className="lg:col-span-5 space-y-3">
+                <div className="aspect-square w-full bg-slate-100 rounded-xl" />
+                <div className="flex gap-2.5">
+                  {Array.from({ length: 4 }).map((_, idx) => (
+                    <div key={idx} className="w-16 h-16 rounded-lg bg-slate-100" />
+                  ))}
+                </div>
+              </div>
+              <div className="lg:col-span-7 space-y-4">
+                <div className="h-5 w-32 bg-slate-100 rounded" />
+                <div className="h-8 w-3/4 bg-slate-100 rounded" />
+                <div className="h-16 w-full bg-slate-100 rounded-xl" />
+                <div className="flex gap-2">
+                  <div className="h-6 w-24 bg-slate-100 rounded-md" />
+                  <div className="h-6 w-24 bg-slate-100 rounded-md" />
+                </div>
+                <div className="h-12 w-full bg-slate-100 rounded-xl mt-6" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!id || error || !product) {
+    const isNotFound = !error?.status || error.status === 404 || error.status === 400;
     return (
       <div className="min-h-[60vh] bg-[#f8fafc] flex items-center justify-center px-4 py-12">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl shadow-sm p-8 text-center">
           <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center">
             <AlertCircle className="w-7 h-7" />
           </div>
-          <h1 className="text-xl font-bold text-slate-900 mb-2">Không tìm thấy sản phẩm</h1>
+          <h1 className="text-xl font-bold text-slate-900 mb-2">
+            {isNotFound ? 'Không tìm thấy sản phẩm (404)' : 'Không thể tải thông tin sản phẩm'}
+          </h1>
           <p className="text-sm text-slate-500 mb-6">
-            Sản phẩm bạn đang tìm không tồn tại hoặc đã ngừng kinh doanh.
+            {error?.message || 'Sản phẩm bạn đang tìm không tồn tại hoặc đã ngừng kinh doanh.'}
           </p>
           <Link
             to="/catalog"
@@ -538,7 +628,13 @@ const ProductDetailPage = ({ products = mockProducts }) => {
     );
   }
 
-  return <ProductDetailContent key={product._id} product={product} products={products} />;
+  return (
+    <ProductDetailContent
+      key={product._id}
+      product={product}
+      relatedProducts={relatedProducts}
+    />
+  );
 };
 
 export default ProductDetailPage;

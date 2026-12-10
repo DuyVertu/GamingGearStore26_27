@@ -9,12 +9,17 @@ const __dirname = path.dirname(__filename);
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const { default: app } = await import('./app.js');
+const { default: Product } = await import('./models/Product.js');
+const { loadCatalogSnapshot } = await import('./utils/productCache.js');
 
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   try {
     await connectDB();
+    await loadCatalogSnapshot(() => Product.find({}).sort({ createdAt: -1 }).lean()).catch(
+      () => {}
+    );
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });

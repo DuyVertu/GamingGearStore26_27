@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Navigate, Link, useSearchParams } from 'react-router-dom';
 import {
   User,
@@ -11,7 +11,10 @@ import {
   Trash2,
   ShoppingCart,
   ShoppingBag,
+  Loader2,
+  RefreshCw,
 } from 'lucide-react';
+import api, { getApiErrorMessage } from '../utils/api';
 import { useStore } from '../store/useStore';
 import ProductCard from '../components/ProductCard';
 
@@ -44,18 +47,30 @@ const formatDate = (iso) => {
 };
 
 const ProfilePage = () => {
-  const { user, wishlist, orders, updateProfile, toggleWishlist, addToCart, syncOrders } = useStore();
+  const {
+    user,
+    token,
+    wishlist,
+    fetchProfile,
+    updateProfile,
+    fetchCartAndWishlist,
+    toggleWishlist,
+    addToCart,
+  } = useStore();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const tabParam = searchParams.get('tab');
-  const validTab = TABS.some((t) => t.id === tabParam) ? tabParam : 'profile';
-  const [activeTab, setActiveTab] = useState(validTab);
+  const activeTab = TABS.some((t) => t.id === tabParam) ? tabParam : 'profile';
 
-  const [profileForm, setProfileForm] = useState({
-    name: user?.name || '',
-    phone: user?.phone || '',
-    address: user?.address || '',
-  });
+  const [profileDraft, setProfileDraft] = useState({});
+  const profileForm = {
+    name: profileDraft.name ?? user?.name ?? '',
+    phone: profileDraft.phone ?? user?.phone ?? '',
+    address: profileDraft.address ?? user?.address ?? '',
+  };
+  const updateProfileField = (field, value) =>
+    setProfileDraft((prev) => ({ ...prev, [field]: value }));
+  const [profileSaving, setProfileSaving] = useState(false);
   const [profileMsg, setProfileMsg] = useState({ type: '', text: '' });
 
   const [pwdForm, setPwdForm] = useState({
@@ -63,80 +78,212 @@ const ProfilePage = () => {
     newPassword: '',
     confirmPassword: '',
   });
+  const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdMsg, setPwdMsg] = useState({ type: '', text: '' });
-  const [wishlistNotice, setWishlistNotice] = useState('');
 
-  useEffect(() => {
-    setActiveTab(validTab);
-  }, [validTab]);
+  const [myOrders, setMyOrders] = useState([]);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState('');
 
-  useEffect(() => {
-    syncOrders();
-  }, [syncOrders]);
+  const [wishlistLoading, setWishlistLoading] = useState(false);
+  const [wishlistNotice, setWishlistNotice] = useState({ type: '', text: '' });
+  const [wishlistBusyId, setWishlistBusyId] = useState(null);
 
-  useEffect(() => {
-    if (user) {
-      setProfileForm({
-        name: user.name || '',
-        phone: user.phone || '',
-        address: user.address || '',
-      });
+  const loadMyOrders = useCallback(async () => {
+    if (!token) return;
+    setOrdersLoading(true);
+    setOrdersError('');
+    try {
+      const { data } = await api.get('/orders/my-orders');
+      setMyOrders(Array.isArray(data?.orders) ? data.orders : []);
+    } catch (error) {
+      setOrdersError(getApiErrorMessage(error, 'Không thể tải danh sách đơn hàng'));
+    } finally {
+      setOrdersLoading(false);
     }
-  }, [user]);
+  }, [token]);
 
-  if (!user) {
+  const loadWishlist = useCallback(async () => {
+    if (!token) return;
+    setWishlistLoading(true);
+    try {
+      await fetchCartAndWishlist();
+    } catch (error) {
+      setWishlistNotice({
+        type: 'error',
+        text: getApiErrorMessage(error, 'Không thể đồng bộ danh sách yêu thích'),
+      });
+    } finally {
+      setWishlistLoading(false);
+    }
+  }, [token, fetchCartAndWishlist]);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+
+    const bootstrap = async () => {
+      fetchProfile().catch(() => {});
+
+      setOrdersLoading(true);
+      setOrdersError('');
+      try {
+        const { data } = await api.get('/orders/my-orders');
+        if (active) setMyOrders(Array.isArray(data?.orders) ? data.orders : []);
+      } catch (error) {
+        if (active) setOrdersError(getApiErrorMessage(error, 'Không thể tải danh sách đơn hàng'));
+      } finally {
+        if (active) setOrdersLoading(false);
+      }
+
+      setWishlistLoading(true);
+      try {
+        await fetchCartAndWishlist();
+      } catch (error) {
+        if (active) {
+          setWishlistNotice({
+            type: 'error',
+            text: getApiErrorMessage(error, 'Không thể đồng bộ danh sách yêu thích'),
+          });
+        }
+      } finally {
+        if (active) setWishlistLoading(false);
+      }
+    };
+
+    bootstrap();
+    return () => {
+      active = false;
+    };
+  }, [token, fetchProfile, fetchCartAndWishlist]);
+
+  if (!user || !token) {
     return <Navigate to="/auth" replace />;
   }
 
-  const userOrders = orders.filter((o) => !o.user?._id || o.user._id === user._id);
-
   const handleTabChange = (tabId) => {
-    setActiveTab(tabId);
     setSearchParams(tabId === 'profile' ? {} : { tab: tabId }, { replace: true });
     setProfileMsg({ type: '', text: '' });
     setPwdMsg({ type: '', text: '' });
-    setWishlistNotice('');
-  };
-
-  const handleSaveProfile = (e) => {
-    e.preventDefault();
-    if (!profileForm.name.trim()) {
-      return setProfileMsg({ type: 'error', text: 'Họ tên không được để trống.' });
+    setWishlistNotice({ type: '', text: '' });
+    if (tabId === 'orders') {
+      loadMyOrders();
+    } else if (tabId === 'wishlist') {
+      loadWishlist();
     }
-    updateProfile({
-      name: profileForm.name.trim(),
-      phone: profileForm.phone.trim(),
-      address: profileForm.address.trim(),
-    });
-    setProfileMsg({ type: 'success', text: 'Đã cập nhật thông tin hồ sơ thành công.' });
   };
 
-  const handleChangePassword = (e) => {
+  const handleSaveProfile = async (e) => {
     e.preventDefault();
+    if (profileSaving) return;
+
+    const trimmedName = profileForm.name.trim();
+    if (!trimmedName) {
+      setProfileMsg({ type: 'error', text: 'Họ tên không được để trống.' });
+      return;
+    }
+
+    setProfileSaving(true);
+    setProfileMsg({ type: '', text: '' });
+    try {
+      const res = await updateProfile({
+        name: trimmedName,
+        phone: profileForm.phone.trim(),
+        address: profileForm.address.trim(),
+      });
+      setProfileDraft({});
+      setProfileMsg({
+        type: 'success',
+        text: res?.message || 'Đã cập nhật thông tin hồ sơ thành công.',
+      });
+    } catch (error) {
+      setProfileMsg({
+        type: 'error',
+        text: error?.message || 'Cập nhật hồ sơ thất bại, vui lòng thử lại.',
+      });
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    if (pwdSaving) return;
+
     const { currentPassword, newPassword, confirmPassword } = pwdForm;
     if (!currentPassword || !newPassword || !confirmPassword) {
-      return setPwdMsg({ type: 'error', text: 'Vui lòng điền đầy đủ tất cả các trường.' });
+      setPwdMsg({ type: 'error', text: 'Vui lòng điền đầy đủ tất cả các trường.' });
+      return;
     }
     if (newPassword.length < 6) {
-      return setPwdMsg({ type: 'error', text: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
+      setPwdMsg({ type: 'error', text: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
+      return;
     }
     if (newPassword !== confirmPassword) {
-      return setPwdMsg({ type: 'error', text: 'Xác nhận mật khẩu mới không khớp.' });
+      setPwdMsg({ type: 'error', text: 'Xác nhận mật khẩu mới không khớp.' });
+      return;
     }
     if (newPassword === currentPassword) {
-      return setPwdMsg({ type: 'error', text: 'Mật khẩu mới phải khác mật khẩu hiện tại.' });
+      setPwdMsg({ type: 'error', text: 'Mật khẩu mới phải khác mật khẩu hiện tại.' });
+      return;
     }
-    setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-    setPwdMsg({ type: 'success', text: 'Đổi mật khẩu thành công.' });
+
+    setPwdSaving(true);
+    setPwdMsg({ type: '', text: '' });
+    try {
+      const { data } = await api.put('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      setPwdForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setPwdMsg({
+        type: 'success',
+        text: data?.message || 'Đổi mật khẩu thành công.',
+      });
+    } catch (error) {
+      setPwdMsg({
+        type: 'error',
+        text: getApiErrorMessage(error, 'Đổi mật khẩu thất bại, vui lòng thử lại.'),
+      });
+    } finally {
+      setPwdSaving(false);
+    }
   };
 
-  const handleMoveToCart = (product) => {
-    const res = addToCart(product, 1);
-    if (res.success) {
-      toggleWishlist(product);
-      setWishlistNotice(`Đã chuyển "${product.name}" sang giỏ hàng.`);
-    } else {
-      setWishlistNotice(res.message);
+  const handleRemoveWishlist = async (product) => {
+    if (wishlistBusyId) return;
+    setWishlistBusyId(product._id);
+    setWishlistNotice({ type: '', text: '' });
+    try {
+      const res = await toggleWishlist(product);
+      setWishlistNotice({
+        type: res?.success ? 'success' : 'error',
+        text: res?.message || 'Đã cập nhật danh sách yêu thích.',
+      });
+    } finally {
+      setWishlistBusyId(null);
+    }
+  };
+
+  const handleAddWishlistToCart = async (product) => {
+    if (wishlistBusyId) return;
+    setWishlistBusyId(product._id);
+    setWishlistNotice({ type: '', text: '' });
+    try {
+      const res = await addToCart(product, 1);
+      if (res?.success) {
+        setWishlistNotice({
+          type: 'success',
+          text: `Đã thêm "${product.name}" vào giỏ hàng.`,
+        });
+      } else {
+        setWishlistNotice({
+          type: 'error',
+          text: res?.message || 'Không thể thêm sản phẩm vào giỏ hàng.',
+        });
+      }
+    } finally {
+      setWishlistBusyId(null);
     }
   };
 
@@ -161,7 +308,7 @@ const ProfilePage = () => {
           <nav className="space-y-1">
             {TABS.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
-              const badge = id === 'orders' ? userOrders.length : id === 'wishlist' ? wishlist.length : null;
+              const badge = id === 'orders' ? myOrders.length : id === 'wishlist' ? wishlist.length : null;
               return (
                 <button
                   key={id}
@@ -210,7 +357,7 @@ const ProfilePage = () => {
                   type="text"
                   required
                   value={profileForm.name}
-                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                  onChange={(e) => updateProfileField('name', e.target.value)}
                   placeholder="Nhập họ tên của bạn"
                   className="w-full px-3.5 py-2 text-sm bg-[#f8fafc] border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
                 />
@@ -221,7 +368,7 @@ const ProfilePage = () => {
                 <input
                   type="tel"
                   value={profileForm.phone}
-                  onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                  onChange={(e) => updateProfileField('phone', e.target.value)}
                   placeholder="VD: 0901234567"
                   className="w-full px-3.5 py-2 text-sm bg-[#f8fafc] border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
                 />
@@ -232,7 +379,7 @@ const ProfilePage = () => {
                 <textarea
                   rows={3}
                   value={profileForm.address}
-                  onChange={(e) => setProfileForm({ ...profileForm, address: e.target.value })}
+                  onChange={(e) => updateProfileField('address', e.target.value)}
                   placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành phố"
                   className="w-full px-3.5 py-2 text-sm bg-[#f8fafc] border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
                 />
@@ -240,6 +387,7 @@ const ProfilePage = () => {
 
               {profileMsg.text && (
                 <div
+                  role={profileMsg.type === 'error' ? 'alert' : 'status'}
                   className={`p-3 rounded-lg border text-xs font-semibold flex items-center gap-2 ${
                     profileMsg.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-[#16a34a]'
@@ -257,10 +405,11 @@ const ProfilePage = () => {
 
               <button
                 type="submit"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold uppercase tracking-wider shadow-sm transition-all duration-200"
+                disabled={profileSaving}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider shadow-sm transition-all duration-200"
               >
-                <Save className="w-4 h-4" />
-                <span>Lưu thay đổi</span>
+                {profileSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                <span>{profileSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
               </button>
             </form>
           )}
@@ -297,6 +446,7 @@ const ProfilePage = () => {
 
               {pwdMsg.text && (
                 <div
+                  role={pwdMsg.type === 'error' ? 'alert' : 'status'}
                   className={`p-3 rounded-lg border text-xs font-semibold flex items-center gap-2 ${
                     pwdMsg.type === 'success'
                       ? 'bg-emerald-50 border-emerald-200 text-[#16a34a]'
@@ -314,10 +464,11 @@ const ProfilePage = () => {
 
               <button
                 type="submit"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold uppercase tracking-wider shadow-sm transition-all duration-200"
+                disabled={pwdSaving}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:bg-rose-400 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider shadow-sm transition-all duration-200"
               >
-                <Lock className="w-4 h-4" />
-                <span>Cập nhật mật khẩu</span>
+                {pwdSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
+                <span>{pwdSaving ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'}</span>
               </button>
             </form>
           )}
@@ -325,19 +476,50 @@ const ProfilePage = () => {
           {/* Tab 3: Đơn hàng của tôi */}
           {activeTab === 'orders' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                 <div>
                   <h1 className="text-base font-extrabold text-slate-900">Đơn hàng của tôi</h1>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Theo dõi lịch sử và trạng thái các đơn hàng đã đặt.
                   </p>
                 </div>
-                <span className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-600 text-xs font-bold">
-                  {userOrders.length} đơn hàng
-                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={ordersLoading}
+                    onClick={loadMyOrders}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-[#f8fafc] hover:bg-slate-100 text-slate-600 text-xs font-semibold disabled:opacity-50 transition-all duration-200"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${ordersLoading ? 'animate-spin' : ''}`} />
+                    <span>Làm mới</span>
+                  </button>
+                  <span className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-600 text-xs font-bold">
+                    {myOrders.length} đơn hàng
+                  </span>
+                </div>
               </div>
 
-              {userOrders.length === 0 ? (
+              {ordersError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-600 flex items-center justify-between gap-2"
+                >
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{ordersError}</span>
+                  </span>
+                  <button type="button" onClick={loadMyOrders} className="underline font-bold">
+                    Thử lại
+                  </button>
+                </div>
+              )}
+
+              {ordersLoading && myOrders.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-500">
+                  <Loader2 className="w-6 h-6 animate-spin text-rose-600" />
+                  <p className="text-xs font-medium">Đang tải đơn hàng của bạn...</p>
+                </div>
+              ) : myOrders.length === 0 ? (
                 <div className="py-12 text-center space-y-3">
                   <ShoppingBag className="w-10 h-10 text-slate-300 mx-auto" />
                   <p className="text-sm font-semibold text-slate-700">Bạn chưa có đơn hàng nào</p>
@@ -361,27 +543,37 @@ const ProfilePage = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {userOrders.map((order) => (
-                        <tr key={order._id} className="hover:bg-[#f8fafc] transition-all duration-200">
-                          <td className="py-3 px-3 font-bold text-slate-900">{order._id}</td>
-                          <td className="py-3 px-3 text-slate-600">{formatDate(order.createdAt)}</td>
-                          <td className="py-3 px-3 text-slate-600">
-                            {order.items?.length || 0} sản phẩm ({order.paymentMethod || 'COD'})
-                          </td>
-                          <td className="py-3 px-3 font-bold text-rose-600">
-                            {formatVND(order.totalAmount)}
-                          </td>
-                          <td className="py-3 px-3">
-                            <span
-                              className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
-                                STATUS_BADGE[order.status] || STATUS_BADGE.Pending
-                              }`}
-                            >
-                              {order.status || 'Pending'}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {myOrders.map((order) => {
+                        const firstItem = order.items?.[0];
+                        const totalQty = (order.items || []).reduce((s, it) => s + (it.quantity || 1), 0);
+                        return (
+                          <tr key={order._id} className="hover:bg-[#f8fafc] transition-all duration-200">
+                            <td className="py-3 px-3 font-bold text-slate-900 font-mono text-[11px]">{order._id}</td>
+                            <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{formatDate(order.createdAt)}</td>
+                            <td className="py-3 px-3 text-slate-600">
+                              <p className="font-semibold text-slate-800 truncate max-w-[220px]">
+                                {firstItem?.name || `${order.items?.length || 0} sản phẩm`}
+                                {order.items?.length > 1 ? ` (+${order.items.length - 1} món khác)` : ''}
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                Tổng SL: {totalQty} • Thanh toán: {order.paymentMethod || 'COD'}
+                              </p>
+                            </td>
+                            <td className="py-3 px-3 font-bold text-rose-600 whitespace-nowrap">
+                              {formatVND(order.totalAmount)}
+                            </td>
+                            <td className="py-3 px-3">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                                  STATUS_BADGE[order.status] || STATUS_BADGE.Pending
+                                }`}
+                              >
+                                {order.status || 'Pending'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -392,7 +584,7 @@ const ProfilePage = () => {
           {/* Tab 4: Danh sách yêu thích (Wishlist) */}
           {activeTab === 'wishlist' && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
                 <div>
                   <h1 className="text-base font-extrabold text-slate-900">Danh sách yêu thích</h1>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -404,13 +596,30 @@ const ProfilePage = () => {
                 </span>
               </div>
 
-              {wishlistNotice && (
-                <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-600">
-                  {wishlistNotice}
+              {wishlistNotice.text && (
+                <div
+                  role={wishlistNotice.type === 'error' ? 'alert' : 'status'}
+                  className={`p-3 rounded-lg border text-xs font-semibold flex items-center gap-2 ${
+                    wishlistNotice.type === 'error'
+                      ? 'bg-rose-50 border-rose-200 text-rose-600'
+                      : 'bg-blue-50 border-blue-200 text-blue-600'
+                  }`}
+                >
+                  {wishlistNotice.type === 'error' ? (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{wishlistNotice.text}</span>
                 </div>
               )}
 
-              {wishlist.length === 0 ? (
+              {wishlistLoading && wishlist.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-500">
+                  <Loader2 className="w-6 h-6 animate-spin text-rose-600" />
+                  <p className="text-xs font-medium">Đang tải danh sách yêu thích...</p>
+                </div>
+              ) : wishlist.length === 0 ? (
                 <div className="py-12 text-center space-y-3">
                   <Heart className="w-10 h-10 text-slate-300 mx-auto" />
                   <p className="text-sm font-semibold text-slate-700">Danh sách yêu thích đang trống</p>
@@ -425,30 +634,32 @@ const ProfilePage = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                   {wishlist.map((product) => {
                     const inStock = (product.stock || 0) > 0;
+                    const busy = wishlistBusyId === product._id;
                     return (
                       <div key={product._id} className="flex flex-col gap-2">
                         <ProductCard product={product} />
                         <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
-                            onClick={() => toggleWishlist(product)}
-                            className="py-2 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all duration-200"
+                            disabled={busy}
+                            onClick={() => handleRemoveWishlist(product)}
+                            className="py-2 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-50 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all duration-200"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
-                            <span>Xóa</span>
+                            <span>Bỏ tim</span>
                           </button>
                           <button
                             type="button"
-                            disabled={!inStock}
-                            onClick={() => handleMoveToCart(product)}
+                            disabled={!inStock || busy}
+                            onClick={() => handleAddWishlistToCart(product)}
                             className={`py-2 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all duration-200 ${
-                              inStock
+                              inStock && !busy
                                 ? 'bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200'
                                 : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                             }`}
                           >
                             <ShoppingCart className="w-3.5 h-3.5" />
-                            <span>Sang giỏ</span>
+                            <span>Thêm vào giỏ</span>
                           </button>
                         </div>
                       </div>
