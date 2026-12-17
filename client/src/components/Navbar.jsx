@@ -1,4 +1,3 @@
-import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Gamepad2, Search, Heart, ShoppingCart, User, LogOut, X } from 'lucide-react';
 import { useStore } from '../store/useStore';
@@ -10,7 +9,6 @@ const Navbar = ({
   searchQuery = '',
   onSearchChange,
   onOpenCart,
-  onOpenWishlist,
   onOpenAuth,
   onNavigateHome,
 }) => {

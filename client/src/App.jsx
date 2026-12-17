@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { BrowserRouter, Routes, Route, useNavigate, Link, useLocation } from 'react-router-dom';
 import { Shield, LayoutGrid, Home } from 'lucide-react';
 import Navbar from './components/Navbar';
@@ -39,7 +39,6 @@ const AppLayout = () => {
         searchQuery={searchQuery}
         onSearchChange={handleSearchChange}
         onOpenCart={() => navigate('/checkout')}
-        onOpenWishlist={() => navigate('/catalog')}
         onOpenAuth={() => navigate('/auth')}
         onNavigateHome={() => {
           setSelectedCategory('');

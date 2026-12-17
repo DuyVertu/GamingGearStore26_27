@@ -1,4 +1,3 @@
-import React from 'react';
 import { Link } from 'react-router-dom';
 import { Heart, ShoppingCart, CheckCircle2, XCircle } from 'lucide-react';
 import { useStore } from '../store/useStore';
@@ -8,7 +7,7 @@ const PLACEHOLDER_IMG = 'https://placehold.co/400x400/f1f5f9/0f172a?text=Gaming+
 const formatVND = (amount) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(amount || 0);
 
-const ProductCard = ({ product, onSelectProduct }) => {
+const ProductCard = ({ product }) => {
   const { addToCart, toggleWishlist, wishlist } = useStore();
 
   if (!product) return null;

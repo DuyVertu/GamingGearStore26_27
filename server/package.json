@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "lint": "eslint src tests",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand --coverage --forceExit"
   },
   "keywords": [],
@@ -21,6 +22,9 @@
     "mongoose": "^9.12.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "jest": "^30.5.2",
     "mongodb-memory-server": "^11.4.0",
     "nodemon": "^3.1.14",

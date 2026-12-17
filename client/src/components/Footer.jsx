@@ -1,4 +1,3 @@
-import React from 'react';
 import { Gamepad2, ShieldCheck, Truck, RefreshCw, Headphones, MapPin, Phone, Mail } from 'lucide-react';
 
 const Footer = () => {

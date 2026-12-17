@@ -1,0 +1,23 @@
+[
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 11,
+  "EndLine": 11,
+  "StartColumn": 4,
+  "EndColumn": 61,
+  "Match": "process.env.JWT_SECRET = 'test_gaminggear_jwt_secret_2026'",
+  "Secret": "test_gaminggear_jwt_secret_2026",
+  "File": "server/tests/setup/testDb.js",
+  "SymlinkFile": "",
+  "Commit": "23eaa1f21f454bbe5577ebd339a724e96831d437",
+  "Link": "https://github.com/DuyVertu/GamingGearStore26_27/blob/23eaa1f21f454bbe5577ebd339a724e96831d437/server/tests/setup/testDb.js#L11",
+  "Entropy": 3.7685547,
+  "Author": "DuyVertu",
+  "Email": "nguyenkhanhduy0114@gmail.com",
+  "Date": "2026-12-03T17:28:21Z",
+  "Message": "feat(server): hoàn thiện Backend API, đánh chỉ mục MongoDB và đạt 85.73% độ phủ kiểm thử",
+  "Tags": [],
+  "Fingerprint": "23eaa1f21f454bbe5577ebd339a724e96831d437:server/tests/setup/testDb.js:generic-api-key:11"
+ }
+]
