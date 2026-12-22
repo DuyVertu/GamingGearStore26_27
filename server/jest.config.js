@@ -11,5 +11,10 @@ export default {
     'src/utils/**/*.js',
   ],
   coverageDirectory: 'coverage',
+  coverageThreshold: {
+    global: {
+      lines: 70,
+    },
+  },
   testTimeout: 30000,
 };

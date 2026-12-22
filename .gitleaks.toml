@@ -1,0 +1,15 @@
+title = "Gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Allowlist mock JWT secret used exclusively in Jest test setup and archived Gitleaks report"
+condition = "AND"
+paths = [
+  '''^server/tests/setup/testDb\.js$''',
+  '''^docs/reports/gitleaks-report\.json$''',
+]
+regexes = [
+  '''test_gaminggear_jwt_secret_2026''',
+]
