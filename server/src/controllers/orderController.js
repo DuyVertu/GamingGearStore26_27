@@ -4,11 +4,35 @@ import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import User from '../models/User.js';
 import { invalidateProductCache } from '../utils/productCache.js';
+import {
+  escapeRegex,
+  parsePagination,
+  buildPaginationMeta,
+} from '../utils/pagination.js';
 
 const VALID_STATUSES = ['Pending', 'Processing', 'Completed', 'Cancelled'];
 const PAYMENT_METHOD_MAP = {
   cod: 'COD',
   bank: 'Bank',
+};
+
+const buildOrderIdSearchCondition = (rawSearch) => {
+  const normalized = rawSearch.replace(/^#/, '').trim();
+  if (/^[0-9a-fA-F]{24}$/.test(normalized)) {
+    return { _id: new mongoose.Types.ObjectId(normalized) };
+  }
+  if (/^[0-9a-fA-F]{6,23}$/.test(normalized)) {
+    return {
+      $expr: {
+        $regexMatch: {
+          input: { $toString: '$_id' },
+          regex: `${normalized}$`,
+          options: 'i',
+        },
+      },
+    };
+  }
+  return null;
 };
 
 const extractProductId = (item) => {
@@ -201,12 +225,93 @@ export const createOrder = async (req, res, next) => {
 
 export const getMyOrders = async (req, res, next) => {
   try {
-    const orders = await Order.find({ user: req.user._id }).sort({ createdAt: -1 }).lean();
+    const { status, search } = req.query;
+    const filter = { user: req.user._id };
+
+    if (status) {
+      if (!VALID_STATUSES.includes(status)) {
+        res.status(400);
+        throw new Error('Trạng thái lọc đơn hàng không hợp lệ');
+      }
+      filter.status = status;
+    }
+
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+    if (trimmedSearch) {
+      const searchRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
+      const orConditions = [{ 'items.name': searchRegex }];
+      const idCondition = buildOrderIdSearchCondition(trimmedSearch);
+      if (idCondition) {
+        orConditions.push(idCondition);
+      }
+      filter.$or = orConditions;
+    }
+
+    const { usePagination, page, limit, skip } = parsePagination(req.query, 10);
+
+    let orders;
+    let total;
+
+    if (usePagination) {
+      [orders, total] = await Promise.all([
+        Order.find(filter)
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Order.countDocuments(filter),
+      ]);
+    } else {
+      orders = await Order.find(filter).sort({ createdAt: -1 }).lean();
+      total = orders.length;
+    }
+
+    const pagination = buildPaginationMeta({ total, page, limit, usePagination });
 
     res.status(200).json({
       success: true,
       count: orders.length,
+      total,
       orders,
+      pagination,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getOrderById = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400);
+      throw new Error('ID đơn hàng không hợp lệ');
+    }
+
+    const order = await Order.findById(id)
+      .populate('user', 'name email phone')
+      .populate('items.product', 'name brand category price images stock')
+      .lean();
+
+    if (!order) {
+      res.status(404);
+      throw new Error('Không tìm thấy đơn hàng');
+    }
+
+    const orderOwnerId = order.user?._id
+      ? order.user._id.toString()
+      : String(order.user || '');
+    const isOrderOwner = orderOwnerId === req.user._id.toString();
+
+    if (req.user.role !== 'Owner' && !isOrderOwner) {
+      res.status(403);
+      throw new Error('Bạn không có quyền xem chi tiết đơn hàng này');
+    }
+
+    res.status(200).json({
+      success: true,
+      order,
     });
   } catch (error) {
     next(error);
@@ -215,7 +320,7 @@ export const getMyOrders = async (req, res, next) => {
 
 export const getAllOrders = async (req, res, next) => {
   try {
-    const { status, page, limit } = req.query;
+    const { status, search } = req.query;
     const filter = {};
 
     if (status) {
@@ -226,22 +331,46 @@ export const getAllOrders = async (req, res, next) => {
       filter.status = status;
     }
 
-    const parsedLimit = limit !== undefined && limit !== '' ? Number(limit) : null;
-    const parsedPage = page !== undefined && page !== '' ? Number(page) : 1;
-    const usePagination = Number.isInteger(parsedLimit) && parsedLimit > 0;
-    const safePage = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+    if (trimmedSearch) {
+      const searchRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
+      const matchedUsers = await User.find({
+        $or: [{ name: searchRegex }, { email: searchRegex }, { phone: searchRegex }],
+      })
+        .select('_id')
+        .lean();
+      const matchedUserIds = matchedUsers.map((u) => u._id);
+
+      const orConditions = [
+        { 'items.name': searchRegex },
+        { 'shippingAddress.fullName': searchRegex },
+        { 'shippingAddress.phone': searchRegex },
+      ];
+
+      if (matchedUserIds.length > 0) {
+        orConditions.push({ user: { $in: matchedUserIds } });
+      }
+
+      const idCondition = buildOrderIdSearchCondition(trimmedSearch);
+      if (idCondition) {
+        orConditions.push(idCondition);
+      }
+
+      filter.$or = orConditions;
+    }
+
+    const { usePagination, page, limit, skip } = parsePagination(req.query, 10);
 
     let orders;
     let total;
 
     if (usePagination) {
-      const skip = (safePage - 1) * parsedLimit;
       [orders, total] = await Promise.all([
         Order.find(filter)
           .populate('user', 'name email phone')
           .sort({ createdAt: -1 })
           .skip(skip)
-          .limit(parsedLimit)
+          .limit(limit)
           .lean(),
         Order.countDocuments(filter),
       ]);
@@ -253,11 +382,14 @@ export const getAllOrders = async (req, res, next) => {
       total = orders.length;
     }
 
+    const pagination = buildPaginationMeta({ total, page, limit, usePagination });
+
     res.status(200).json({
       success: true,
       count: orders.length,
       total,
       orders,
+      pagination,
     });
   } catch (error) {
     next(error);

@@ -7,16 +7,20 @@ import {
   queryProductsInMemory,
   invalidateProductCache,
 } from '../utils/productCache.js';
+import {
+  escapeRegex,
+  parsePagination,
+  buildPaginationMeta,
+} from '../utils/pagination.js';
 
 const SPEC_KEYS = ['switchType', 'sensor', 'dpi', 'pollingRate', 'connection'];
+const DEFAULT_PRODUCTS_LIMIT = 12;
 
 const SORT_MAP = {
   price_asc: { price: 1 },
   price_desc: { price: -1 },
   newest: { createdAt: -1 },
 };
-
-const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const parseCsvList = (value) => {
   if (!value) return [];
@@ -144,14 +148,17 @@ export const getProducts = async (req, res, next) => {
 
     const sortOption = SORT_MAP[sort] || SORT_MAP.newest;
 
-    const parsedLimit = limit !== undefined && limit !== '' ? Number(limit) : null;
-    const parsedPage = page !== undefined && page !== '' ? Number(page) : 1;
-    const usePagination = Number.isInteger(parsedLimit) && parsedLimit > 0;
-    const safePage = Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+    const {
+      usePagination,
+      page: safePage,
+      limit: parsedLimit,
+      skip,
+    } = parsePagination({ page, limit }, DEFAULT_PRODUCTS_LIMIT);
 
     const dbStart = performance.now();
     let products;
     let total;
+    let pagination;
     let cacheHit = false;
 
     if (isProductCacheEnabled()) {
@@ -159,7 +166,7 @@ export const getProducts = async (req, res, next) => {
         Product.find({}).sort({ createdAt: -1 }).lean()
       );
       cacheHit = loaded.cacheHit;
-      ({ products, total } = queryProductsInMemory(loaded.snapshot, {
+      ({ products, total, pagination } = queryProductsInMemory(loaded.snapshot, {
         categoryFilter,
         brands,
         priceRange,
@@ -171,14 +178,25 @@ export const getProducts = async (req, res, next) => {
         parsedLimit,
       }));
     } else if (usePagination) {
-      const skip = (safePage - 1) * parsedLimit;
       [products, total] = await Promise.all([
         Product.find(filter).sort(sortOption).skip(skip).limit(parsedLimit).lean(),
         Product.countDocuments(filter),
       ]);
+      pagination = buildPaginationMeta({
+        total,
+        page: safePage,
+        limit: parsedLimit,
+        usePagination,
+      });
     } else {
       products = await Product.find(filter).sort(sortOption).lean();
       total = products.length;
+      pagination = buildPaginationMeta({
+        total,
+        page: safePage,
+        limit: parsedLimit,
+        usePagination,
+      });
     }
 
     const dbTimeMs = Number((performance.now() - dbStart).toFixed(2));
@@ -187,6 +205,7 @@ export const getProducts = async (req, res, next) => {
       success: true,
       products,
       total,
+      pagination,
       metrics: {
         dbTimeMs,
         cacheHit,

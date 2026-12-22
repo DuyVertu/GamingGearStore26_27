@@ -1,6 +1,11 @@
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Product from '../models/Product.js';
+import {
+  escapeRegex,
+  parsePagination,
+  buildPaginationMeta,
+} from '../utils/pagination.js';
 
 const extractProductId = (item) => {
   const raw = item?.product?._id ?? item?.product ?? item?.productId ?? item?._id;
@@ -327,20 +332,43 @@ export const getUsers = async (req, res, next) => {
       filter.isLocked = isLocked === 'true';
     }
 
-    if (search?.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+    if (trimmedSearch) {
+      const regex = new RegExp(escapeRegex(trimmedSearch), 'i');
       filter.$or = [{ name: regex }, { email: regex }, { phone: regex }];
     }
 
-    const users = await User.find(filter)
-      .select('-password')
-      .sort({ createdAt: -1 })
-      .lean();
+    const { usePagination, page, limit, skip } = parsePagination(req.query, 10);
+
+    let users;
+    let total;
+
+    if (usePagination) {
+      [users, total] = await Promise.all([
+        User.find(filter)
+          .select('-password')
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        User.countDocuments(filter),
+      ]);
+    } else {
+      users = await User.find(filter)
+        .select('-password')
+        .sort({ createdAt: -1 })
+        .lean();
+      total = users.length;
+    }
+
+    const pagination = buildPaginationMeta({ total, page, limit, usePagination });
 
     res.status(200).json({
       success: true,
       count: users.length,
+      total,
       users,
+      pagination,
     });
   } catch (error) {
     next(error);

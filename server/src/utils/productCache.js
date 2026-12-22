@@ -1,3 +1,5 @@
+import { buildPaginationMeta } from './pagination.js';
+
 const CACHE_TTL_MS = 30_000;
 const MAX_CACHED_PRODUCTS = 5000;
 
@@ -77,15 +79,17 @@ const matchesExactOrIn = (actualValue, expected) => {
 export const queryProductsInMemory = (
   snapshot,
   {
-    categoryFilter,
-    brands,
-    priceRange,
-    specFilters,
-    keywordRegex,
-    sort,
-    usePagination,
+    categoryFilter = null,
+    brands = [],
+    priceRange = {},
+    specFilters = {},
+    keywordRegex = null,
+    sort = 'newest',
+    usePagination = false,
     safePage,
     parsedLimit,
+    page,
+    limit,
   }
 ) => {
   const filtered = snapshot.filter((product) => {
@@ -137,10 +141,31 @@ export const queryProductsInMemory = (
     );
   }
 
+  const resolvedPage =
+    Number.isInteger(safePage) && safePage > 0
+      ? safePage
+      : Number.isInteger(page) && page > 0
+        ? page
+        : 1;
+  const resolvedLimit =
+    Number.isInteger(parsedLimit) && parsedLimit > 0
+      ? parsedLimit
+      : Number.isInteger(limit) && limit > 0
+        ? limit
+        : null;
+  const shouldPaginate = Boolean(usePagination && resolvedLimit);
+
   const total = filtered.length;
-  const products = usePagination
-    ? filtered.slice((safePage - 1) * parsedLimit, safePage * parsedLimit)
+  const products = shouldPaginate
+    ? filtered.slice((resolvedPage - 1) * resolvedLimit, resolvedPage * resolvedLimit)
     : filtered;
 
-  return { products, total };
+  const pagination = buildPaginationMeta({
+    total,
+    page: resolvedPage,
+    limit: resolvedLimit || total,
+    usePagination: shouldPaginate,
+  });
+
+  return { products, total, pagination };
 };
