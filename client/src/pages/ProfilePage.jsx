@@ -13,10 +13,27 @@ import {
   ShoppingBag,
   Loader2,
   RefreshCw,
+  Search,
+  X,
+  Eye,
+  RotateCcw,
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../utils/api';
 import { useStore } from '../store/useStore';
 import ProductCard from '../components/ProductCard';
+import Pagination from '../components/Pagination';
+import ConfirmModal from '../components/ConfirmModal';
+import OrderDetailModal from '../components/OrderDetailModal';
+
+const ORDERS_LIMIT = 6;
+
+const ORDER_STATUS_OPTIONS = [
+  { value: '', label: 'Tất cả trạng thái' },
+  { value: 'Pending', label: 'Pending' },
+  { value: 'Processing', label: 'Processing' },
+  { value: 'Completed', label: 'Completed' },
+  { value: 'Cancelled', label: 'Cancelled' },
+];
 
 const TABS = [
   { id: 'profile', label: 'Hồ sơ cá nhân', icon: User },
@@ -82,26 +99,33 @@ const ProfilePage = () => {
   const [pwdMsg, setPwdMsg] = useState({ type: '', text: '' });
 
   const [myOrders, setMyOrders] = useState([]);
+  const [ordersTotal, setOrdersTotal] = useState(0);
+  const [allOrdersCount, setAllOrdersCount] = useState(0);
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderTotalPages, setOrderTotalPages] = useState(0);
+  const [orderSearch, setOrderSearch] = useState('');
+  const [debouncedOrderSearch, setDebouncedOrderSearch] = useState('');
+  const [orderStatus, setOrderStatus] = useState('');
+  const [ordersReloadTick, setOrdersReloadTick] = useState(0);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState('');
+  const [selectedOrderId, setSelectedOrderId] = useState(null);
 
   const [wishlistLoading, setWishlistLoading] = useState(false);
   const [wishlistNotice, setWishlistNotice] = useState({ type: '', text: '' });
   const [wishlistBusyId, setWishlistBusyId] = useState(null);
+  const [wishlistConfirmProduct, setWishlistConfirmProduct] = useState(null);
 
-  const loadMyOrders = useCallback(async () => {
-    if (!token) return;
-    setOrdersLoading(true);
-    setOrdersError('');
-    try {
-      const { data } = await api.get('/orders/my-orders');
-      setMyOrders(Array.isArray(data?.orders) ? data.orders : []);
-    } catch (error) {
-      setOrdersError(getApiErrorMessage(error, 'Không thể tải danh sách đơn hàng'));
-    } finally {
-      setOrdersLoading(false);
-    }
-  }, [token]);
+  // Debounce 300ms cho tìm kiếm đơn hàng cũ
+  useEffect(() => {
+    const trimmed = orderSearch.trim();
+    if (trimmed === debouncedOrderSearch) return undefined;
+    const timer = setTimeout(() => {
+      setDebouncedOrderSearch(trimmed);
+      setOrderPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [orderSearch, debouncedOrderSearch]);
 
   const loadWishlist = useCallback(async () => {
     if (!token) return;
@@ -125,17 +149,6 @@ const ProfilePage = () => {
     const bootstrap = async () => {
       fetchProfile().catch(() => {});
 
-      setOrdersLoading(true);
-      setOrdersError('');
-      try {
-        const { data } = await api.get('/orders/my-orders');
-        if (active) setMyOrders(Array.isArray(data?.orders) ? data.orders : []);
-      } catch (error) {
-        if (active) setOrdersError(getApiErrorMessage(error, 'Không thể tải danh sách đơn hàng'));
-      } finally {
-        if (active) setOrdersLoading(false);
-      }
-
       setWishlistLoading(true);
       try {
         await fetchCartAndWishlist();
@@ -157,6 +170,69 @@ const ProfilePage = () => {
     };
   }, [token, fetchProfile, fetchCartAndWishlist]);
 
+  // Tải lịch sử đơn hàng có tìm kiếm, lọc trạng thái & phân trang
+  useEffect(() => {
+    if (!token) return undefined;
+
+    const controller = new AbortController();
+
+    const fetchOrders = async () => {
+      setOrdersLoading(true);
+      setOrdersError('');
+      try {
+        const params = {
+          page: orderPage,
+          limit: ORDERS_LIMIT,
+        };
+        if (debouncedOrderSearch) params.search = debouncedOrderSearch;
+        if (orderStatus) params.status = orderStatus;
+
+        const { data } = await api.get('/orders/my-orders', {
+          params,
+          signal: controller.signal,
+        });
+
+        const list = Array.isArray(data?.orders) ? data.orders : [];
+        const total = typeof data?.total === 'number' ? data.total : list.length;
+        const totalPages =
+          typeof data?.pagination?.totalPages === 'number'
+            ? data.pagination.totalPages
+            : Math.ceil(total / ORDERS_LIMIT);
+
+        setMyOrders(list);
+        setOrdersTotal(total);
+        setOrderTotalPages(totalPages);
+        if (!debouncedOrderSearch && !orderStatus) {
+          setAllOrdersCount(total);
+        }
+      } catch (error) {
+        if (error?.code === 'ERR_CANCELED') return;
+        setOrdersError(getApiErrorMessage(error, 'Không thể tải danh sách đơn hàng'));
+      } finally {
+        if (!controller.signal.aborted) {
+          setOrdersLoading(false);
+        }
+      }
+    };
+
+    fetchOrders();
+    return () => controller.abort();
+  }, [token, orderPage, debouncedOrderSearch, orderStatus, ordersReloadTick]);
+
+  const reloadMyOrders = () => setOrdersReloadTick((prev) => prev + 1);
+
+  const handleOrderStatusFilter = (nextStatus) => {
+    setOrderStatus(nextStatus);
+    setOrderPage(1);
+  };
+
+  const resetOrderFilters = () => {
+    setOrderSearch('');
+    setDebouncedOrderSearch('');
+    setOrderStatus('');
+    setOrderPage(1);
+  };
+
   if (!user || !token) {
     return <Navigate to="/auth" replace />;
   }
@@ -167,7 +243,7 @@ const ProfilePage = () => {
     setPwdMsg({ type: '', text: '' });
     setWishlistNotice({ type: '', text: '' });
     if (tabId === 'orders') {
-      loadMyOrders();
+      reloadMyOrders();
     } else if (tabId === 'wishlist') {
       loadWishlist();
     }
@@ -250,8 +326,9 @@ const ProfilePage = () => {
     }
   };
 
-  const handleRemoveWishlist = async (product) => {
-    if (wishlistBusyId) return;
+  const handleRemoveWishlist = async () => {
+    const product = wishlistConfirmProduct;
+    if (!product || wishlistBusyId) return;
     setWishlistBusyId(product._id);
     setWishlistNotice({ type: '', text: '' });
     try {
@@ -260,6 +337,7 @@ const ProfilePage = () => {
         type: res?.success ? 'success' : 'error',
         text: res?.message || 'Đã cập nhật danh sách yêu thích.',
       });
+      setWishlistConfirmProduct(null);
     } finally {
       setWishlistBusyId(null);
     }
@@ -308,7 +386,8 @@ const ProfilePage = () => {
           <nav className="space-y-1">
             {TABS.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
-              const badge = id === 'orders' ? myOrders.length : id === 'wishlist' ? wishlist.length : null;
+              const badge =
+                id === 'orders' ? allOrdersCount : id === 'wishlist' ? wishlist.length : null;
               return (
                 <button
                   key={id}
@@ -480,23 +559,75 @@ const ProfilePage = () => {
                 <div>
                   <h1 className="text-base font-extrabold text-slate-900">Đơn hàng của tôi</h1>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Theo dõi lịch sử và trạng thái các đơn hàng đã đặt.
+                    Theo dõi lịch sử, tìm kiếm và xem chi tiết các đơn hàng đã đặt.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     disabled={ordersLoading}
-                    onClick={loadMyOrders}
+                    onClick={reloadMyOrders}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 bg-[#f8fafc] hover:bg-slate-100 text-slate-600 text-xs font-semibold disabled:opacity-50 transition-all duration-200"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${ordersLoading ? 'animate-spin' : ''}`} />
                     <span>Làm mới</span>
                   </button>
                   <span className="px-2.5 py-1 rounded-md bg-blue-50 text-blue-600 text-xs font-bold">
-                    {myOrders.length} đơn hàng
+                    {ordersTotal} đơn hàng
                   </span>
                 </div>
+              </div>
+
+              {/* Thanh tìm kiếm & lọc trạng thái */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={orderSearch}
+                    onChange={(e) => setOrderSearch(e.target.value)}
+                    placeholder="Tìm theo mã đơn hoặc tên sản phẩm..."
+                    className="w-full pl-9 pr-8 py-2 text-xs bg-[#f8fafc] border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
+                  />
+                  {orderSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearch('');
+                        setDebouncedOrderSearch('');
+                        setOrderPage(1);
+                      }}
+                      aria-label="Xóa từ khóa tìm đơn hàng"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  aria-label="Lọc trạng thái đơn hàng"
+                  value={orderStatus}
+                  onChange={(e) => handleOrderStatusFilter(e.target.value)}
+                  className="px-3 py-2 text-xs font-semibold bg-[#f8fafc] border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
+                >
+                  {ORDER_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.value || 'all'} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                {(orderSearch || orderStatus) && (
+                  <button
+                    type="button"
+                    onClick={resetOrderFilters}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:border-rose-300 hover:text-rose-600 text-xs font-semibold text-slate-600 transition-all duration-200"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Xóa lọc</span>
+                  </button>
+                )}
               </div>
 
               {ordersError && (
@@ -508,7 +639,7 @@ const ProfilePage = () => {
                     <AlertCircle className="w-4 h-4 shrink-0" />
                     <span>{ordersError}</span>
                   </span>
-                  <button type="button" onClick={loadMyOrders} className="underline font-bold">
+                  <button type="button" onClick={reloadMyOrders} className="underline font-bold">
                     Thử lại
                   </button>
                 </div>
@@ -522,61 +653,119 @@ const ProfilePage = () => {
               ) : myOrders.length === 0 ? (
                 <div className="py-12 text-center space-y-3">
                   <ShoppingBag className="w-10 h-10 text-slate-300 mx-auto" />
-                  <p className="text-sm font-semibold text-slate-700">Bạn chưa có đơn hàng nào</p>
-                  <Link
-                    to="/catalog"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all duration-200"
-                  >
-                    Khám phá Gaming Gear
-                  </Link>
+                  {debouncedOrderSearch || orderStatus ? (
+                    <>
+                      <p className="text-sm font-semibold text-slate-700">
+                        Không tìm thấy đơn hàng nào khớp bộ lọc
+                      </p>
+                      <button
+                        type="button"
+                        onClick={resetOrderFilters}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all duration-200"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Xóa bộ lọc</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-sm font-semibold text-slate-700">
+                        Bạn chưa có đơn hàng nào
+                      </p>
+                      <Link
+                        to="/catalog"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition-all duration-200"
+                      >
+                        Khám phá Gaming Gear
+                      </Link>
+                    </>
+                  )}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-[#f8fafc]">
-                        <th className="py-2.5 px-3 rounded-tl-lg">Mã đơn</th>
-                        <th className="py-2.5 px-3">Ngày đặt</th>
-                        <th className="py-2.5 px-3">Sản phẩm</th>
-                        <th className="py-2.5 px-3">Tổng tiền</th>
-                        <th className="py-2.5 px-3 rounded-tr-lg">Trạng thái</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {myOrders.map((order) => {
-                        const firstItem = order.items?.[0];
-                        const totalQty = (order.items || []).reduce((s, it) => s + (it.quantity || 1), 0);
-                        return (
-                          <tr key={order._id} className="hover:bg-[#f8fafc] transition-all duration-200">
-                            <td className="py-3 px-3 font-bold text-slate-900 font-mono text-[11px]">{order._id}</td>
-                            <td className="py-3 px-3 text-slate-600 whitespace-nowrap">{formatDate(order.createdAt)}</td>
-                            <td className="py-3 px-3 text-slate-600">
-                              <p className="font-semibold text-slate-800 truncate max-w-[220px]">
-                                {firstItem?.name || `${order.items?.length || 0} sản phẩm`}
-                                {order.items?.length > 1 ? ` (+${order.items.length - 1} món khác)` : ''}
-                              </p>
-                              <p className="text-[11px] text-slate-500">
-                                Tổng SL: {totalQty} • Thanh toán: {order.paymentMethod || 'COD'}
-                              </p>
-                            </td>
-                            <td className="py-3 px-3 font-bold text-rose-600 whitespace-nowrap">
-                              {formatVND(order.totalAmount)}
-                            </td>
-                            <td className="py-3 px-3">
-                              <span
-                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
-                                  STATUS_BADGE[order.status] || STATUS_BADGE.Pending
-                                }`}
-                              >
-                                {order.status || 'Pending'}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <>
+                  <div
+                    className={`overflow-x-auto transition-opacity duration-200 ${
+                      ordersLoading ? 'opacity-60' : 'opacity-100'
+                    }`}
+                  >
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500 bg-[#f8fafc]">
+                          <th className="py-2.5 px-3 rounded-tl-lg">Mã đơn</th>
+                          <th className="py-2.5 px-3">Ngày đặt</th>
+                          <th className="py-2.5 px-3">Sản phẩm</th>
+                          <th className="py-2.5 px-3">Tổng tiền</th>
+                          <th className="py-2.5 px-3">Trạng thái</th>
+                          <th className="py-2.5 px-3 text-right rounded-tr-lg">Thao tác</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 text-xs">
+                        {myOrders.map((order) => {
+                          const firstItem = order.items?.[0];
+                          const totalQty = (order.items || []).reduce(
+                            (s, it) => s + (it.quantity || 1),
+                            0
+                          );
+                          return (
+                            <tr
+                              key={order._id}
+                              className="hover:bg-[#f8fafc] transition-all duration-200"
+                            >
+                              <td className="py-3 px-3 font-bold text-slate-900 font-mono text-[11px]">
+                                {order._id}
+                              </td>
+                              <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
+                                {formatDate(order.createdAt)}
+                              </td>
+                              <td className="py-3 px-3 text-slate-600">
+                                <p className="font-semibold text-slate-800 truncate max-w-[200px]">
+                                  {firstItem?.name || `${order.items?.length || 0} sản phẩm`}
+                                  {order.items?.length > 1
+                                    ? ` (+${order.items.length - 1} món khác)`
+                                    : ''}
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  Tổng SL: {totalQty} • Thanh toán: {order.paymentMethod || 'COD'}
+                                </p>
+                              </td>
+                              <td className="py-3 px-3 font-bold text-rose-600 whitespace-nowrap">
+                                {formatVND(order.totalAmount)}
+                              </td>
+                              <td className="py-3 px-3">
+                                <span
+                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold ${
+                                    STATUS_BADGE[order.status] || STATUS_BADGE.Pending
+                                  }`}
+                                >
+                                  {order.status || 'Pending'}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedOrderId(order._id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-blue-300 hover:bg-blue-50 text-blue-600 text-xs font-semibold transition-all duration-200"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Xem chi tiết</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <Pagination
+                    page={orderPage}
+                    totalPages={orderTotalPages}
+                    total={ordersTotal}
+                    itemLabel="đơn hàng"
+                    disabled={ordersLoading}
+                    onPageChange={setOrderPage}
+                  />
+                </>
               )}
             </div>
           )}
@@ -642,7 +831,7 @@ const ProfilePage = () => {
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => handleRemoveWishlist(product)}
+                            onClick={() => setWishlistConfirmProduct(product)}
                             className="py-2 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 disabled:opacity-50 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all duration-200"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -671,6 +860,31 @@ const ProfilePage = () => {
           )}
         </section>
       </div>
+
+      <OrderDetailModal
+        isOpen={Boolean(selectedOrderId)}
+        orderId={selectedOrderId}
+        isAdmin={false}
+        onClose={() => setSelectedOrderId(null)}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(wishlistConfirmProduct)}
+        title="Xóa khỏi danh sách yêu thích"
+        message={
+          <>
+            Bạn có chắc muốn bỏ sản phẩm{' '}
+            <strong className="text-slate-900">"{wishlistConfirmProduct?.name}"</strong> khỏi danh
+            sách yêu thích không?
+          </>
+        }
+        confirmText="Xóa yêu thích"
+        cancelText="Giữ lại"
+        variant="warning"
+        loading={Boolean(wishlistBusyId && wishlistBusyId === wishlistConfirmProduct?._id)}
+        onConfirm={handleRemoveWishlist}
+        onCancel={() => setWishlistConfirmProduct(null)}
+      />
     </main>
   );
 };

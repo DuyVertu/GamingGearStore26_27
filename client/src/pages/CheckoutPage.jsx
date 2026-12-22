@@ -16,6 +16,7 @@ import {
   Package,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
+import ConfirmModal from '../components/ConfirmModal';
 
 const PLACEHOLDER_IMG = 'https://placehold.co/400x400/f1f5f9/0f172a?text=Gaming+Gear';
 const QR_SAMPLE = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=GEARVN-BANK-TRANSFER-DEMO';
@@ -47,6 +48,7 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
   const [cartNotice, setCartNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [cartBusyId, setCartBusyId] = useState(null);
+  const [cartConfirm, setCartConfirm] = useState(null);
 
   const totalItems = cart.reduce((sum, item) => sum + (item.qty || item.quantity || 1), 0);
   const totalAmount = cart.reduce((sum, item) => sum + (item.price || 0) * (item.qty || item.quantity || 1), 0);
@@ -59,13 +61,17 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
     }
   };
 
-  const handleUpdateQty = async (productId, nextQty) => {
+  const handleUpdateQty = async (item, nextQty) => {
     if (cartBusyId) return;
+    if (nextQty <= 0) {
+      setCartConfirm({ type: 'remove-item', item });
+      return;
+    }
     setCartNotice('');
     setErrorMsg('');
-    setCartBusyId(productId);
+    setCartBusyId(item._id);
     try {
-      const res = await updateCartQty(productId, nextQty);
+      const res = await updateCartQty(item._id, nextQty);
       if (res && !res.success) {
         setCartNotice(res.message || 'Không thể cập nhật số lượng sản phẩm');
       }
@@ -74,7 +80,7 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
     }
   };
 
-  const handleRemoveItem = async (productId) => {
+  const executeRemoveItem = async (productId) => {
     if (cartBusyId) return;
     setCartNotice('');
     setErrorMsg('');
@@ -84,12 +90,13 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
       if (res && !res.success) {
         setCartNotice(res.message || 'Không thể xóa sản phẩm khỏi giỏ hàng');
       }
+      setCartConfirm(null);
     } finally {
       setCartBusyId(null);
     }
   };
 
-  const handleClearCart = async () => {
+  const executeClearCart = async () => {
     if (cartBusyId) return;
     setCartNotice('');
     setErrorMsg('');
@@ -99,8 +106,18 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
       if (res && !res.success) {
         setCartNotice(res.message || 'Không thể xóa giỏ hàng');
       }
+      setCartConfirm(null);
     } finally {
       setCartBusyId(null);
+    }
+  };
+
+  const handleConfirmCartAction = () => {
+    if (!cartConfirm) return;
+    if (cartConfirm.type === 'clear-all') {
+      executeClearCart();
+    } else if (cartConfirm.type === 'remove-item' && cartConfirm.item) {
+      executeRemoveItem(cartConfirm.item._id);
     }
   };
 
@@ -257,7 +274,7 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
             <button
               type="button"
               disabled={cartBusyId !== null || submitting}
-              onClick={handleClearCart}
+              onClick={() => setCartConfirm({ type: 'clear-all' })}
               className="text-xs font-semibold text-slate-500 hover:text-rose-600 disabled:opacity-40 transition-all duration-200"
             >
               Xóa toàn bộ giỏ
@@ -360,7 +377,8 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleUpdateQty(item._id, qty - 1)}
+                            onClick={() => handleUpdateQty(item, qty - 1)}
+                            aria-label="Giảm số lượng"
                             className="p-1 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-40"
                           >
                             <Minus className="w-3.5 h-3.5" />
@@ -369,7 +387,8 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
                           <button
                             type="button"
                             disabled={isBusy || qty >= item.stock}
-                            onClick={() => handleUpdateQty(item._id, qty + 1)}
+                            onClick={() => handleUpdateQty(item, qty + 1)}
+                            aria-label="Tăng số lượng"
                             className="p-1 rounded border border-slate-200 hover:bg-slate-100 disabled:opacity-40"
                           >
                             <Plus className="w-3.5 h-3.5" />
@@ -377,7 +396,8 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleRemoveItem(item._id)}
+                            onClick={() => setCartConfirm({ type: 'remove-item', item })}
+                            aria-label={`Xóa ${item.name} khỏi giỏ hàng`}
                             className="p-1 text-slate-400 hover:text-rose-600 disabled:opacity-40"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -571,6 +591,34 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
           </form>
         </div>
       </div>
+      <ConfirmModal
+        isOpen={Boolean(cartConfirm)}
+        title={
+          cartConfirm?.type === 'clear-all'
+            ? 'Xác nhận xóa toàn bộ giỏ hàng'
+            : 'Xóa sản phẩm khỏi giỏ hàng'
+        }
+        message={
+          cartConfirm?.type === 'clear-all' ? (
+            <>
+              Bạn có chắc muốn xóa toàn bộ <strong className="text-slate-900">{totalItems}</strong>{' '}
+              sản phẩm đang có trong giỏ hàng không?
+            </>
+          ) : (
+            <>
+              Bạn có chắc muốn xóa sản phẩm{' '}
+              <strong className="text-slate-900">"{cartConfirm?.item?.name}"</strong> khỏi giỏ hàng
+              không?
+            </>
+          )
+        }
+        confirmText={cartConfirm?.type === 'clear-all' ? 'Xóa toàn bộ' : 'Xóa sản phẩm'}
+        cancelText="Giữ lại"
+        variant={cartConfirm?.type === 'clear-all' ? 'danger' : 'warning'}
+        loading={cartBusyId !== null}
+        onConfirm={handleConfirmCartAction}
+        onCancel={() => setCartConfirm(null)}
+      />
     </main>
   );
 };

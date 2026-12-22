@@ -10,7 +10,10 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import ProductCard from '../components/ProductCard';
+import Pagination from '../components/Pagination';
 import api, { getApiErrorMessage } from '../utils/api';
+
+const CATALOG_LIMIT = 6;
 
 const PRICE_RANGES = [
   { id: 'all', label: 'Tất cả mức giá', min: 0, max: Infinity },
@@ -54,6 +57,8 @@ const CatalogPage = ({
 
   const [products, setProducts] = useState([]);
   const [optionProducts, setOptionProducts] = useState([]);
+  const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(0);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -62,21 +67,26 @@ const CatalogPage = ({
   if (prevInitialCategory !== initialCategory) {
     setPrevInitialCategory(initialCategory);
     setFilters((prev) => ({ ...prev, category: initialCategory }));
+    setPage(1);
   }
 
   const [prevInitialKeyword, setPrevInitialKeyword] = useState(initialKeyword);
   if (prevInitialKeyword !== initialKeyword) {
     setPrevInitialKeyword(initialKeyword);
     setFilters((prev) => ({ ...prev, keyword: initialKeyword }));
+    setPage(1);
   }
 
-  // Debounce 250ms cho ô tìm kiếm từ khóa
+  // Debounce 250ms cho ô tìm kiếm từ khóa và reset về trang 1 khi thay đổi
   useEffect(() => {
+    const trimmed = filters.keyword.trim();
+    if (trimmed === debouncedKeyword) return undefined;
     const timer = setTimeout(() => {
-      setDebouncedKeyword(filters.keyword.trim());
+      setDebouncedKeyword(trimmed);
+      setPage(1);
     }, 250);
     return () => clearTimeout(timer);
-  }, [filters.keyword]);
+  }, [filters.keyword, debouncedKeyword]);
 
   // Tải toàn bộ danh mục 1 lần để giữ đầy đủ tùy chọn sidebar khi đang lọc
   useEffect(() => {
@@ -117,6 +127,8 @@ const CatalogPage = ({
       if (filters.pollingRate) params.pollingRate = filters.pollingRate;
       if (filters.connection) params.connection = filters.connection;
       if (sortBy) params.sort = sortBy;
+      params.page = page;
+      params.limit = CATALOG_LIMIT;
 
       try {
         const { data } = await api.get('/products', {
@@ -124,8 +136,14 @@ const CatalogPage = ({
           signal: controller.signal,
         });
         const list = Array.isArray(data?.products) ? data.products : [];
+        const nextTotal = typeof data?.total === 'number' ? data.total : list.length;
+        const nextTotalPages =
+          typeof data?.pagination?.totalPages === 'number'
+            ? data.pagination.totalPages
+            : Math.ceil(nextTotal / CATALOG_LIMIT);
         setProducts(list);
-        setTotal(typeof data?.total === 'number' ? data.total : list.length);
+        setTotal(nextTotal);
+        setTotalPages(nextTotalPages);
       } catch (err) {
         if (err?.code === 'ERR_CANCELED') return;
         setError(getApiErrorMessage(err, 'Không thể tải danh sách sản phẩm'));
@@ -149,6 +167,7 @@ const CatalogPage = ({
     filters.pollingRate,
     filters.connection,
     sortBy,
+    page,
   ]);
 
   // Trích xuất danh sách tùy chọn động từ dữ liệu sản phẩm MongoDB
@@ -179,12 +198,26 @@ const CatalogPage = ({
       ...prev,
       [field]: prev[field] === value && field !== 'keyword' && field !== 'priceRange' ? '' : value,
     }));
+    if (field !== 'keyword') {
+      setPage(1);
+    }
   };
 
   const resetFilters = () => {
     setFilters(INITIAL_FILTERS);
     setDebouncedKeyword('');
     setSortBy('newest');
+    setPage(1);
+  };
+
+  const handleSortChange = (nextSort) => {
+    setSortBy(nextSort);
+    setPage(1);
+  };
+
+  const handlePageChange = (nextPage) => {
+    setPage(nextPage);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const activeFilterCount = useMemo(() => {
@@ -348,9 +381,10 @@ const CatalogPage = ({
                   </label>
                   <select
                     value={filters[key]}
-                    onChange={(e) =>
-                      setFilters((prev) => ({ ...prev, [key]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      setFilters((prev) => ({ ...prev, [key]: e.target.value }));
+                      setPage(1);
+                    }}
                     className={`w-full px-2.5 py-2 text-xs rounded-lg border transition-all duration-200 focus:outline-none focus:border-rose-600 ${
                       filters[key]
                         ? 'bg-blue-50/60 border-blue-300 text-blue-700 font-semibold'
@@ -402,7 +436,7 @@ const CatalogPage = ({
                     <button
                       key={option.id}
                       type="button"
-                      onClick={() => setSortBy(option.id)}
+                      onClick={() => handleSortChange(option.id)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all duration-200 ${
                         sortBy === option.id
                           ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
@@ -440,19 +474,30 @@ const CatalogPage = ({
                 ))}
               </div>
             ) : products.length > 0 ? (
-              <div
-                className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 transition-opacity duration-200 ${
-                  loading ? 'opacity-60' : 'opacity-100'
-                }`}
-              >
-                {products.map((product) => (
-                  <ProductCard
-                    key={product._id}
-                    product={product}
-                    onSelectProduct={onSelectProduct}
-                  />
-                ))}
-              </div>
+              <>
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 transition-opacity duration-200 ${
+                    loading ? 'opacity-60' : 'opacity-100'
+                  }`}
+                >
+                  {products.map((product) => (
+                    <ProductCard
+                      key={product._id}
+                      product={product}
+                      onSelectProduct={onSelectProduct}
+                    />
+                  ))}
+                </div>
+
+                <Pagination
+                  page={page}
+                  totalPages={totalPages}
+                  total={total}
+                  itemLabel="sản phẩm"
+                  disabled={loading}
+                  onPageChange={handlePageChange}
+                />
+              </>
             ) : (
               <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-12 text-center space-y-3">
                 <div className="w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
