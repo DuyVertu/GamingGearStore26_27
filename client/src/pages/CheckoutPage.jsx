@@ -10,21 +10,20 @@ import {
   ClipboardCheck,
   AlertCircle,
   CheckCircle2,
-  QrCode,
   Loader2,
   ArrowRight,
   Package,
 } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import ConfirmModal from '../components/ConfirmModal';
+import { formatOrderCode } from '../utils/order';
 
 const PLACEHOLDER_IMG = 'https://placehold.co/400x400/f1f5f9/0f172a?text=Gaming+Gear';
-const QR_SAMPLE = 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=GEARVN-BANK-TRANSFER-DEMO';
 const formatVND = (val) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(val || 0);
 
 const CHECKOUT_STEPS = [
   { id: 1, label: 'Bước 1: Địa chỉ nhận hàng', short: 'Shipping', icon: MapPin },
-  { id: 2, label: 'Bước 2: Thanh toán COD / Bank', short: 'Payment', icon: CreditCard },
+  { id: 2, label: 'Bước 2: Thanh toán (COD)', short: 'Payment', icon: CreditCard },
   { id: 3, label: 'Bước 3: Xác nhận đơn hàng', short: 'Review', icon: ClipboardCheck },
 ];
 
@@ -40,10 +39,9 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
   };
   const updateShippingField = (field, value) =>
     setShippingEdits((prev) => ({ ...prev, [field]: value }));
-  const [paymentMethod, setPaymentMethod] = useState('COD');
+  const paymentMethod = 'COD';
   const [authPrompt, setAuthPrompt] = useState(false);
   const [createdOrder, setCreatedOrder] = useState(null);
-  const [orderMetrics, setOrderMetrics] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [cartNotice, setCartNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -144,7 +142,7 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
     setActiveStep(3);
     setSubmitting(true);
     try {
-      const { order, metrics } = await createOrder({
+      const { order } = await createOrder({
         items: cart,
         shippingAddress: {
           fullName: shipping.fullName.trim(),
@@ -155,7 +153,6 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
       });
 
       setCreatedOrder(order);
-      setOrderMetrics(metrics || null);
       if (onOrderCreated) onOrderCreated(order);
     } catch (err) {
       const msg = err?.message || 'Đặt hàng thất bại, vui lòng thử lại.';
@@ -178,17 +175,12 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
               Cảm ơn bạn đã mua sắm tại GamingGear Store. Đơn hàng của bạn đã được lưu trên hệ thống.
             </p>
             <div className="inline-flex flex-wrap items-center justify-center gap-2 pt-2">
-              <span className="px-3 py-1 rounded-lg bg-slate-100 text-slate-900 text-xs font-extrabold">
-                Mã đơn: {createdOrder._id}
+              <span className="px-3 py-1 rounded-lg bg-slate-100 text-slate-900 text-xs font-extrabold font-mono">
+                Mã đơn: {formatOrderCode(createdOrder)}
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-xs font-bold">
                 Trạng thái: {createdOrder.status || 'Pending'}
               </span>
-              {orderMetrics?.executionTimeMs !== undefined && (
-                <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 text-[11px] font-bold">
-                  Xử lý: {orderMetrics.executionTimeMs}ms
-                </span>
-              )}
             </div>
           </div>
 
@@ -490,41 +482,18 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {[
-                  { id: 'COD', title: 'Thanh toán khi nhận hàng (COD)', desc: 'Kiểm tra hàng trước khi thanh toán' },
-                  { id: 'Bank', title: 'Chuyển khoản Ngân hàng (QR)', desc: 'Quét mã VietQR tự động điền nội dung' },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod(m.id);
-                      setActiveStep(2);
-                    }}
-                    className={`p-3 rounded-xl border text-left transition-all duration-150 ${
-                      paymentMethod === m.id ? 'bg-rose-50/70 border-rose-600' : 'bg-[#f8fafc] border-slate-200'
-                    }`}
-                  >
-                    <p className="text-xs font-bold text-slate-900">{m.title}</p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{m.desc}</p>
-                  </button>
-                ))}
-              </div>
-              {paymentMethod === 'Bank' && (
-                <div className="p-3 rounded-xl bg-[#f8fafc] border border-slate-200 flex items-center gap-4">
-                  <img src={QR_SAMPLE} alt="QR Mẫu" className="w-20 h-20 rounded-lg border border-slate-200 bg-white p-1 shrink-0" />
-                  <div className="text-xs space-y-0.5 text-slate-700">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-600 font-bold text-[11px]">
-                      <QrCode className="w-3 h-3" /> VietQR Mẫu
-                    </span>
-                    <p className="font-bold text-slate-900">Vietcombank - STK: 1029384756 (GAMINGGEAR STORE)</p>
-                    <p>
-                      Số tiền: <strong className="text-rose-600">{formatVND(totalAmount)}</strong>
-                    </p>
-                  </div>
+              <div className="p-3.5 rounded-xl border border-rose-600 bg-rose-50/70 flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Thanh toán khi nhận hàng (COD)</p>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Kiểm tra hàng trước khi thanh toán trực tiếp cho đơn vị vận chuyển
+                  </p>
                 </div>
-              )}
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold shrink-0">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Mặc định</span>
+                </span>
+              </div>
             </section>
           </div>
 
@@ -561,7 +530,7 @@ const CheckoutPage = ({ onNavigateAuth, onOrderCreated }) => {
               </div>
               <div className="flex justify-between text-slate-500">
                 <span>Thanh toán:</span>
-                <strong className="text-slate-800">{paymentMethod}</strong>
+                <strong className="text-slate-800">Thanh toán khi nhận hàng (COD)</strong>
               </div>
               <div className="flex justify-between text-base font-extrabold text-slate-900 pt-2">
                 <span>Tổng tiền:</span>

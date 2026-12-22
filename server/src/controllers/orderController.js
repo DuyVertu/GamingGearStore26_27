@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import mongoose from 'mongoose';
 import Order from '../models/Order.js';
@@ -14,6 +15,18 @@ const VALID_STATUSES = ['Pending', 'Processing', 'Completed', 'Cancelled'];
 const PAYMENT_METHOD_MAP = {
   cod: 'COD',
   bank: 'Bank',
+};
+const MAX_ORDER_CODE_ATTEMPTS = 5;
+
+const generateUniqueOrderCode = async () => {
+  for (let attempt = 0; attempt < MAX_ORDER_CODE_ATTEMPTS; attempt += 1) {
+    const candidate = `GG${crypto.randomInt(100000, 1000000)}`;
+    const exists = await Order.exists({ orderCode: candidate });
+    if (!exists) {
+      return candidate;
+    }
+  }
+  throw new Error('Không thể tạo mã đơn hàng duy nhất, vui lòng thử lại');
 };
 
 const buildOrderIdSearchCondition = (rawSearch) => {
@@ -61,7 +74,8 @@ export const createOrder = async (req, res, next) => {
   let deductedItems = [];
 
   try {
-    const { shippingAddress, paymentMethod = 'COD', items: bodyItems } = req.body || {};
+    const { shippingAddress, paymentMethod, items: bodyItems } = req.body || {};
+    const resolvedPaymentMethod = paymentMethod ?? 'COD';
 
     const fullName =
       typeof shippingAddress?.fullName === 'string' ? shippingAddress.fullName.trim() : '';
@@ -76,7 +90,7 @@ export const createOrder = async (req, res, next) => {
     }
 
     const normalizedPaymentMethod =
-      PAYMENT_METHOD_MAP[String(paymentMethod).trim().toLowerCase()];
+      PAYMENT_METHOD_MAP[String(resolvedPaymentMethod).trim().toLowerCase()];
     if (!normalizedPaymentMethod) {
       res.status(400);
       throw new Error('Phương thức thanh toán không hợp lệ (chỉ hỗ trợ COD hoặc Bank)');
@@ -185,8 +199,10 @@ export const createOrder = async (req, res, next) => {
     }));
 
     const totalAmount = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+    const orderCode = await generateUniqueOrderCode();
 
     const order = await Order.create({
+      orderCode,
       user: req.user._id,
       items: orderItems,
       shippingAddress: {
@@ -239,7 +255,13 @@ export const getMyOrders = async (req, res, next) => {
     const trimmedSearch = typeof search === 'string' ? search.trim() : '';
     if (trimmedSearch) {
       const searchRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
+      const normalizedCodeSearch = trimmedSearch.replace(/^#/, '').trim();
       const orConditions = [{ 'items.name': searchRegex }];
+      if (normalizedCodeSearch) {
+        orConditions.push({
+          orderCode: new RegExp(escapeRegex(normalizedCodeSearch), 'i'),
+        });
+      }
       const idCondition = buildOrderIdSearchCondition(trimmedSearch);
       if (idCondition) {
         orConditions.push(idCondition);
@@ -341,11 +363,18 @@ export const getAllOrders = async (req, res, next) => {
         .lean();
       const matchedUserIds = matchedUsers.map((u) => u._id);
 
+      const normalizedCodeSearch = trimmedSearch.replace(/^#/, '').trim();
       const orConditions = [
         { 'items.name': searchRegex },
         { 'shippingAddress.fullName': searchRegex },
         { 'shippingAddress.phone': searchRegex },
       ];
+
+      if (normalizedCodeSearch) {
+        orConditions.push({
+          orderCode: new RegExp(escapeRegex(normalizedCodeSearch), 'i'),
+        });
+      }
 
       if (matchedUserIds.length > 0) {
         orConditions.push({ user: { $in: matchedUserIds } });

@@ -19,6 +19,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../utils/api';
+import { formatOrderCode } from '../utils/order';
 import { useStore } from '../store/useStore';
 import ProductCard from '../components/ProductCard';
 import Pagination from '../components/Pagination';
@@ -586,7 +587,7 @@ const ProfilePage = () => {
                     type="text"
                     value={orderSearch}
                     onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Tìm theo mã đơn hoặc tên sản phẩm..."
+                    placeholder="Tìm theo mã đơn (VD: GG123456) hoặc tên sản phẩm..."
                     className="w-full pl-9 pr-8 py-2 text-xs bg-[#f8fafc] border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
                   />
                   {orderSearch && (
@@ -711,8 +712,8 @@ const ProfilePage = () => {
                               key={order._id}
                               className="hover:bg-[#f8fafc] transition-all duration-200"
                             >
-                              <td className="py-3 px-3 font-bold text-slate-900 font-mono text-[11px]">
-                                {order._id}
+                              <td className="py-3 px-3 font-bold text-slate-900 font-mono text-xs whitespace-nowrap">
+                                {formatOrderCode(order)}
                               </td>
                               <td className="py-3 px-3 text-slate-600 whitespace-nowrap">
                                 {formatDate(order.createdAt)}

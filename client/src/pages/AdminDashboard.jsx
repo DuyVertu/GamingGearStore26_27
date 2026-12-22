@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
 import api, { getApiErrorMessage } from '../utils/api';
+import { formatOrderCode } from '../utils/order';
 import { useStore } from '../store/useStore';
 import Pagination from '../components/Pagination';
 import ConfirmModal from '../components/ConfirmModal';
@@ -549,19 +550,20 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
         );
       }
 
+      const displayCode = formatOrderCode(updatedOrder || order);
       if (nextStatus === 'Cancelled') {
         setBanner({
           type: 'success',
           text:
             data?.message ||
-            `Đã hủy đơn hàng ${order._id} và hoàn lại tồn kho thành công!`,
+            `Đã hủy đơn hàng ${displayCode} và hoàn lại tồn kho thành công!`,
         });
         setProductsReloadTick((prev) => prev + 1);
       } else {
         setBanner({
           type: 'success',
           text:
-            data?.message || `Đã cập nhật đơn hàng ${order._id} sang trạng thái ${nextStatus}`,
+            data?.message || `Đã cập nhật đơn hàng ${displayCode} sang trạng thái ${nextStatus}`,
         });
       }
       setConfirmAction(null);
@@ -682,9 +684,11 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
         message: (
           <>
             Bạn có chắc muốn chuyển đơn hàng{' '}
-            <strong className="font-mono text-slate-900">{confirmAction.order._id}</strong> sang
-            trạng thái <strong className="text-rose-600">Cancelled</strong>? Hệ thống sẽ tự động
-            hoàn lại tồn kho của các sản phẩm trong đơn và không thể khôi phục trạng thái.
+            <strong className="font-mono text-slate-900">
+              {formatOrderCode(confirmAction.order)}
+            </strong>{' '}
+            sang trạng thái <strong className="text-rose-600">Cancelled</strong>? Hệ thống sẽ tự
+            động hoàn lại tồn kho của các sản phẩm trong đơn và không thể khôi phục trạng thái.
           </>
         ),
         confirmText: 'Xác nhận hủy đơn',
@@ -1093,7 +1097,7 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
                       <tr className="border-b border-slate-200 text-slate-500 uppercase bg-[#f8fafc]">
                         <th className="p-3">Sản phẩm</th>
                         <th className="p-3">Thông số (Specs)</th>
-                        <th className="p-3">Giá KM</th>
+                        <th className="p-3">Giá</th>
                         <th className="p-3">Tồn kho</th>
                         <th className="p-3 text-right">Thao tác</th>
                       </tr>
@@ -1211,7 +1215,7 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
                     type="text"
                     value={orderSearch}
                     onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Tìm mã đơn, tên/email/SĐT khách, tên sản phẩm..."
+                    placeholder="Tìm mã đơn (VD: GG123456), tên/email/SĐT khách, tên sản phẩm..."
                     className="w-full pl-9 pr-8 py-2 text-xs bg-[#f8fafc] border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:bg-white focus:border-rose-600 transition-all duration-200"
                   />
                   {orderSearch && (
@@ -1298,8 +1302,8 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
                         const isCancelled = o.status === 'Cancelled';
                         return (
                           <tr key={o._id} className="hover:bg-slate-50/60">
-                            <td className="p-3 font-bold text-slate-900 font-mono text-[11px]">
-                              {o._id}
+                            <td className="p-3 font-bold text-slate-900 font-mono text-xs whitespace-nowrap">
+                              {formatOrderCode(o)}
                             </td>
                             <td className="p-3 text-slate-500 whitespace-nowrap">
                               {formatDate(o.createdAt)}
@@ -1323,7 +1327,7 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
                             <td className="p-3">
                               <div className="flex items-center gap-2">
                                 <select
-                                  aria-label={`Trạng thái đơn ${o._id}`}
+                                  aria-label={`Trạng thái đơn ${formatOrderCode(o)}`}
                                   value={o.status}
                                   disabled={isUpdating || isCancelled}
                                   onChange={(e) => handleOrderStatusSelect(o, e.target.value)}
@@ -1602,7 +1606,7 @@ const AdminDashboard = ({ setProducts: propSetProducts }) => {
                 type="number"
                 min="0"
                 required
-                placeholder="Giá bán (KM) *"
+                placeholder="Giá *"
                 value={form.price}
                 onChange={(e) => setForm({ ...form, price: e.target.value })}
                 className="px-3 py-2 bg-[#f8fafc] border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-rose-600"

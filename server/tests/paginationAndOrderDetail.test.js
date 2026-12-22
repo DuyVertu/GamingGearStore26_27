@@ -245,8 +245,19 @@ describe('Pagination, Order Search/Filter, and Order Detail (Anti-IDOR)', () => 
         .send({ status: 'Completed' });
 
       const o1Id = o1.body.order._id;
+      const o1Code = o1.body.order.orderCode;
       const o2Id = o2.body.order._id;
       const otherOrderId = otherOrder.body.order._id;
+
+      // Tìm theo orderCode (không phân biệt hoa thường)
+      expect(o1Code).toMatch(/^GG\d{6}$/);
+      const byOrderCode = await request(app)
+        .get('/api/orders/my-orders')
+        .set('Authorization', `Bearer ${user1Token}`)
+        .query({ search: o1Code.toLowerCase() });
+      expect(byOrderCode.status).toBe(200);
+      expect(byOrderCode.body.total).toBe(1);
+      expect(byOrderCode.body.orders[0]._id).toBe(o1Id);
 
       // Tìm theo 6 ký tự cuối của _id (không phân biệt hoa thường, có dấu #)
       const suffix6 = `#${o1Id.slice(-6).toUpperCase()}`;
@@ -399,6 +410,17 @@ describe('Pagination, Order Search/Filter, and Order Detail (Anti-IDOR)', () => 
         .patch(`/api/orders/${bobOrder1.body.order._id}/status`)
         .set('Authorization', `Bearer ${ownerToken}`)
         .send({ status: 'Processing' });
+
+      // Tìm theo orderCode (không phân biệt hoa thường) phía Admin
+      const aliceCode = aliceOrder.body.order.orderCode;
+      expect(aliceCode).toMatch(/^GG\d{6}$/);
+      const byOrderCodeAdmin = await request(app)
+        .get('/api/orders')
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .query({ search: `#${aliceCode.toLowerCase()}` });
+      expect(byOrderCodeAdmin.status).toBe(200);
+      expect(byOrderCodeAdmin.body.total).toBe(1);
+      expect(byOrderCodeAdmin.body.orders[0]._id).toBe(aliceOrder.body.order._id);
 
       // Tìm theo 8 ký tự cuối của mã đơn
       const suffix8 = aliceOrder.body.order._id.slice(-8).toUpperCase();

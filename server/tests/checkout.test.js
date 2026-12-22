@@ -157,6 +157,7 @@ describe('Scenario 4: Checkout & Anti-Overselling (KPI 1 & KPI 2)', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.success).toBe(true);
+    expect(res.body.order.orderCode).toMatch(/^GG\d{6}$/);
     expect(res.body.order.totalAmount).toBe(3000000 * 2 + 1500000);
     expect(res.body.order.status).toBe('Pending');
     expect(res.body.metrics.executionTimeMs).toBeLessThan(300);
@@ -194,5 +195,39 @@ describe('Scenario 4: Checkout & Anti-Overselling (KPI 1 & KPI 2)', () => {
       .set('Authorization', `Bearer ${token}`)
       .send({ shippingAddress: validShipping, paymentMethod: 'COD' });
     expect(emptyCartRes.status).toBe(400);
+  });
+
+  test('POST /api/orders tự sinh orderCode khớp /^GG\\d{6}$/ duy nhất và mặc định paymentMethod là COD', async () => {
+    const product = await createTestProduct({
+      name: 'Logitech G Pro X Superlight 2',
+      stock: 10,
+      price: 3290000,
+    });
+    const { token } = await createTestUser();
+
+    const [res1, res2] = await Promise.all([
+      request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          shippingAddress: validShipping,
+          items: [{ productId: product._id.toString(), quantity: 1 }],
+        }),
+      request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          shippingAddress: validShipping,
+          items: [{ productId: product._id.toString(), quantity: 1 }],
+        }),
+    ]);
+
+    expect(res1.status).toBe(201);
+    expect(res2.status).toBe(201);
+    expect(res1.body.order.paymentMethod).toBe('COD');
+    expect(res2.body.order.paymentMethod).toBe('COD');
+    expect(res1.body.order.orderCode).toMatch(/^GG\d{6}$/);
+    expect(res2.body.order.orderCode).toMatch(/^GG\d{6}$/);
+    expect(res1.body.order.orderCode).not.toBe(res2.body.order.orderCode);
   });
 });

@@ -13,6 +13,7 @@ import {
   User,
 } from 'lucide-react';
 import api, { getApiErrorMessage } from '../utils/api';
+import { formatOrderCode } from '../utils/order';
 import ConfirmModal from './ConfirmModal';
 
 const PLACEHOLDER_IMG = 'https://placehold.co/400x400/f1f5f9/0f172a?text=Gaming+Gear';
@@ -125,10 +126,11 @@ const OrderDetailModal = ({
         : { ...order, status: nextStatus };
 
       setOrder(mergedOrder);
+      const displayCode = formatOrderCode(mergedOrder);
       const successText =
         data?.message ||
         (nextStatus === 'Cancelled'
-          ? `Đã hủy đơn hàng ${order._id} và hoàn lại tồn kho thành công`
+          ? `Đã hủy đơn hàng ${displayCode} và hoàn lại tồn kho thành công`
           : `Đã cập nhật trạng thái đơn hàng sang ${nextStatus}`);
 
       setStatusFeedback({ type: 'success', text: successText });
@@ -190,7 +192,7 @@ const OrderDetailModal = ({
                   Chi tiết đơn hàng
                 </h2>
                 <p className="text-[11px] font-mono text-slate-500 truncate">
-                  Mã đơn: {orderId}
+                  Mã đơn: {order ? formatOrderCode(order) : 'Đang tải...'}
                 </p>
               </div>
             </div>
@@ -236,7 +238,9 @@ const OrderDetailModal = ({
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
                     <span className="inline-flex items-center gap-1.5 text-slate-600">
                       <Hash className="w-3.5 h-3.5 text-slate-400" />
-                      <strong className="font-mono text-slate-900">{order._id}</strong>
+                      <strong className="font-mono text-slate-900">
+                        {formatOrderCode(order)}
+                      </strong>
                     </span>
                     <span className="inline-flex items-center gap-1.5 text-slate-600">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
@@ -467,9 +471,9 @@ const OrderDetailModal = ({
         message={
           <>
             Bạn có chắc muốn chuyển đơn hàng{' '}
-            <strong className="font-mono text-slate-900">{order?._id}</strong> sang trạng thái{' '}
-            <strong className="text-rose-600">Cancelled</strong>? Hệ thống sẽ tự động hoàn lại số
-            lượng tồn kho của các sản phẩm trong đơn và không thể hoàn tác.
+            <strong className="font-mono text-slate-900">{formatOrderCode(order)}</strong> sang
+            trạng thái <strong className="text-rose-600">Cancelled</strong>? Hệ thống sẽ tự động
+            hoàn lại số lượng tồn kho của các sản phẩm trong đơn và không thể hoàn tác.
           </>
         }
         confirmText="Xác nhận hủy đơn"
